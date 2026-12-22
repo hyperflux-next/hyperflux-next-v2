@@ -113,6 +113,9 @@ pub struct Options {
     pub sysfs: Option<fn(&Path)>,
     /// Where the bridge keeps its learned waits.
     pub state_dir: Option<PathBuf>,
+    /// How long a new virtual device stays at least. Not at all by default,
+    /// or half the tests would wait for it.
+    pub settle_ms: u64,
     /// The uid the bridge lets the keeper run as. None is the test's own.
     pub keeper_uid: Option<u32>,
 }
@@ -127,6 +130,7 @@ impl Default for Options {
             before: None,
             sysfs: None,
             state_dir: None,
+            settle_ms: 0,
             keeper_uid: None,
         }
     }
@@ -197,6 +201,7 @@ impl Harness {
                 sys_module: sys.path().join("module"),
                 hid_drivers: sys.path().join("drivers"),
                 uevents: Some(OwnedFd::from(ours)),
+                settle_ms: options.settle_ms,
             };
             (
                 Some(env),
@@ -283,6 +288,7 @@ impl Harness {
             sys_module: drivers.with_file_name("module"),
             hid_drivers: drivers.clone(),
             uevents: None,
+            settle_ms: 0,
         });
         self.start_bridge(openrazer, own_uid());
     }

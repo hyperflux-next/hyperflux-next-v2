@@ -342,6 +342,53 @@ fn timeout_recycles_device() {
     assert_eq!(again.phys(), mouse.phys());
 }
 
+/// The mouse's virtual device in a rig that holds new ones for `settle_ms`,
+/// asleep again as soon as it's there.
+fn short_wake(settle_ms: u64) -> (Rig, Device, Instant) {
+    let rig = Rig::with(Options {
+        settle_ms,
+        ..Options::default()
+    });
+    let (mouse, born) = (rig.device(0x00cd), Instant::now());
+    rig.h.sim.set_asleep(0, Lane::Pointer, true);
+    mouse.query(1, &battery());
+    (rig, mouse, born)
+}
+
+#[test]
+fn short_wake_outlives_the_daemon() {
+    let (_rig, mouse, born) = short_wake(1_500);
+    // OpenRazer is still reading it: every request gets an answer.
+    std::thread::sleep(Duration::from_millis(300));
+    mouse.send(&uhid::kernel_set(3, &battery()));
+    assert_eq!(mouse.recv(500), set_reply(3, uhid::EIO));
+    assert_eq!(mouse.recv(4000), Some(Written::Destroy));
+    let lived = born.elapsed();
+    assert!(lived > Duration::from_millis(1_300), "gone after {lived:?}");
+}
+
+#[test]
+fn back_before_it_was_removed() {
+    let (rig, mouse, _) = short_wake(20_000);
+    std::thread::sleep(Duration::from_millis(300));
+    rig.h.sim.set_asleep(0, Lane::Pointer, false);
+    rig.h.sim.activity(0, Lane::Pointer);
+    let mut c = rig.h.client(&[]);
+    paired(&mut c, Lane::Pointer, 0x00cd, |d| {
+        d.openrazer.as_ref().unwrap().state == OpenRazerState::Live
+    });
+    assert_eq!(mouse.query(5, &battery())[0], 2, "the same device again");
+}
+
+#[test]
+fn cable_ends_the_hold() {
+    let (rig, mouse, _) = short_wake(20_000);
+    let wired = wired_control(&rig.drivers().join("razermouse/0003:1532:00CC.0007"));
+    assert!(wired.exists());
+    rig.uevent("add");
+    assert_eq!(mouse.recv(3000), Some(Written::Destroy));
+}
+
 #[test]
 fn wake_skips_backoff() {
     let rig = Rig::with(Options::before(|sim| {

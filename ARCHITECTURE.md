@@ -1008,6 +1008,13 @@ subsystem `drivers`). Each qualified, available route of a device with an
   least every 2 s. That holds for the tested devices. For the others the
   bridge first asks 07/80 itself, and recycles when that gets 0x04 too, or
   when the lane shows no life for 10 s. Any life keeps the device.
+- A device stays for its first 10 s, even when its route goes or it answers
+  0x04 in that time. The bridge answers its requests with EIO until then. If
+  the same unit is back before the 10 s are up, it gets the device it had.
+  The daemon (3.12.4 and 3.12.5) takes about 3 s over a new device. When one
+  goes in the middle of that, the thread that adds devices dies, and nothing
+  new is listed until the daemon is restarted. A cable is the exception:
+  the receiver's copy makes way for the wired device at once.
 - A route that backs off because its device answered 0x04 tries again at the
   lane's next evidence, without waiting out the backoff. The 250 ms between
   the two serial reads still holds where two are needed.
@@ -1036,7 +1043,7 @@ one line per event worth reading:
 - a device changed
 - route state
 - a battery published or refused
-- virtual device state, with reason and retry (once per reason and delay)
+- virtual device state, with the reason (once per reason)
 - a command refused for not being in the device's list, at most once a
   minute per device and command
 - the keeper coming and going

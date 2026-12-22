@@ -396,6 +396,7 @@ impl Bridge {
         self.stopping = Some(self.now);
         self.listener = None;
         self.conns.clear();
+        self.release_held(|_| true);
     }
 
     fn any_live(&self) -> bool {
@@ -1445,6 +1446,9 @@ impl Bridge {
         // On its cable the device doesn't answer through the receiver.
         if matches!(v.phase, Phase::Idle { at, .. } if at <= now || v.waiting_for_probe) {
             v.cable(now, self.wired(v).as_deref());
+            if matches!(v.phase, Phase::Cable) {
+                self.release_held(|label| label == v.label);
+            }
         }
         match &mut v.phase {
             Phase::Idle { at, first } if *at <= now || v.waiting_for_probe => {
@@ -1490,16 +1494,16 @@ impl Bridge {
                 if let Some(why) = why {
                     let live = v.take_live(Phase::Blocked { until: 0 }).expect("live");
                     v.block(now, why);
-                    self.start_teardown(live);
+                    self.start_teardown(live, false);
                 } else if live.stopped {
                     v.recoveries += 1;
                     let live = v.take_live(Phase::Blocked { until: 0 }).expect("live");
                     v.fail(now, "the driver let go of the device (UHID_STOP)");
-                    self.start_teardown(live);
+                    self.start_teardown(live, false);
                 } else if live.recycle_at.is_some_and(|t| t <= now) && live.set.is_none() {
                     let live = v.take_live(Phase::Blocked { until: 0 }).expect("live");
                     v.departed(now);
-                    self.start_teardown(live);
+                    self.start_teardown(live, true);
                 }
             }
             _ => {}
@@ -1539,9 +1543,28 @@ impl Bridge {
         let capable = self.openrazer.as_ref().map(|o| &o.capable);
         let contract = capable.and_then(|c| c.get(v.driver()).copied().flatten());
         v.contract = contract.unwrap_or_default();
+        if let Some(i) = self.teardowns.iter().position(|t| t.live.label == label) {
+            let t = &self.teardowns[i];
+            let same = t.held && t.live.contract == v.contract && v.known == Some(print);
+            if same && !t.live.stopped {
+                let mut live = self.teardowns.swap_remove(i).live;
+                (live.recycle_at, live.doubt, live.response) = (None, None, None);
+                eprintln!("openrazer {}: back; keeping {}", v.who, v.phys());
+                v.published(print);
+                v.phase = Phase::Live(live);
+            } else {
+                // The keeper has no room for this one until that one is gone.
+                self.release_held(|l| l == label);
+                v.phase = Phase::Idle {
+                    at: now + vdev::SERIAL_GAP_MS,
+                    first: Some(print),
+                };
+            }
+            return;
+        }
         let template = Template::OpenRazer {
             product_id: pid,
-            label,
+            label: label.clone(),
             contract: v.contract,
         };
         self.keeper.send(&ToKeeper::Create {
@@ -1554,7 +1577,7 @@ impl Bridge {
         }
         eprintln!("openrazer {}: created {}", v.who, v.phys());
         v.published(print);
-        v.phase = Phase::Live(Box::new(Live::new(id, v.contract, now)));
+        v.phase = Phase::Live(Box::new(Live::new(id, label, v.contract, now)));
     }
 
     /// A HID device came or went. A wired device of a paired model takes
@@ -1570,7 +1593,12 @@ impl Bridge {
             };
             let was = matches!(v.phase, Phase::Cable);
             if let Some(live) = v.cable(now, self.wired(&v).as_deref()) {
-                self.start_teardown(live);
+                // OpenRazer keeps one device per serial, and the wired one
+                // has to find the place empty.
+                self.start_teardown(live, false);
+            }
+            if matches!(v.phase, Phase::Cable) {
+                self.release_held(|label| label == v.label);
             }
             let moved = was != matches!(v.phase, Phase::Cable);
             let Some(r) = self.receivers.get_mut(&key) else {
@@ -1596,20 +1624,40 @@ impl Bridge {
         if let Some(mut v) = v
             && let Some(live) = v.take_live(Phase::Blocked { until: 0 })
         {
-            self.start_teardown(live);
+            self.start_teardown(live, true);
         }
     }
 
     /// The keeper unbinds the driver from the device before it destroys it,
     /// and a GET the driver is still waiting on gets its answer instead of
     /// EIO. Until the keeper reports it gone, we answer its requests here.
-    fn start_teardown(&mut self, live: Box<Live>) {
+    /// With `settle`, a new device stays until OpenRazer is done with it.
+    fn start_teardown(&mut self, live: Box<Live>, settle: bool) {
         // Without a keeper, or once the keeper has ended it, the device has
         // gone already, and nothing would tell us when its teardown is over.
         if self.keeper.ready && live.ended.is_none() {
-            self.keeper.send(&ToKeeper::Destroy { device: live.id });
-            let started = self.now;
-            self.teardowns.push(Teardown { live, started });
+            let settle_ms = self.openrazer.as_ref().map_or(0, |o| o.env.settle_ms);
+            let settled = live.created + settle_ms;
+            let held = settle && self.stopping.is_none() && settled > self.now;
+            if !held {
+                self.keeper.send(&ToKeeper::Destroy { device: live.id });
+            }
+            let started = if held { settled } else { self.now };
+            self.teardowns.push(Teardown {
+                live,
+                started,
+                held,
+            });
+        }
+    }
+
+    /// Lets go of the devices held for OpenRazer whose label `which` picks.
+    fn release_held(&mut self, which: impl Fn(&str) -> bool) {
+        for t in self.teardowns.iter_mut().filter(|t| t.held) {
+            if which(&t.live.label) {
+                self.keeper.send(&ToKeeper::Destroy { device: t.live.id });
+                (t.started, t.held) = (self.now, false);
+            }
         }
     }
 
@@ -1947,6 +1995,12 @@ impl Bridge {
         }
         self.teardowns
             .retain(|t| now < t.started + TEARDOWN_GIVE_UP_MS);
+        for t in self.teardowns.iter_mut().filter(|t| t.held) {
+            if t.started <= now {
+                self.keeper.send(&ToKeeper::Destroy { device: t.live.id });
+                t.held = false;
+            }
+        }
         for _ in 0..8 {
             self.settle();
             self.ask_slots();
@@ -2119,7 +2173,7 @@ impl Bridge {
         times.extend(
             self.teardowns
                 .iter()
-                .map(|t| t.started + TEARDOWN_GIVE_UP_MS),
+                .map(|t| t.started + if t.held { 0 } else { TEARDOWN_GIVE_UP_MS }),
         );
         for c in self.conns.values() {
             times.extend(c.deadline());

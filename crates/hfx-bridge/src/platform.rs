@@ -100,6 +100,9 @@ pub struct OpenRazerEnv {
     /// Readable when uevents are queued: the netlink socket, or a datagram
     /// socket in tests.
     pub uevents: Option<OwnedFd>,
+    /// How long a new virtual device stays at least: `vdev::SETTLE_MS`,
+    /// less in tests.
+    pub settle_ms: u64,
 }
 
 impl OpenRazerEnv {
@@ -114,6 +117,7 @@ impl OpenRazerEnv {
                     eprintln!("no uevent socket ({e}); wired devices and driver loads go unnoticed")
                 })
                 .ok(),
+            settle_ms: crate::vdev::SETTLE_MS,
         }
     }
 

@@ -32,6 +32,12 @@ pub const DEPARTURE_WINDOW_MS: u64 = 60_000;
 pub const MAX_RECOVERIES: u8 = 3;
 pub const QUERY_ATTEMPTS: u8 = 5;
 pub const TEARDOWN_DEADLINE_MS: u64 = 5_000;
+/// How long a new device stays, whatever becomes of its route. OpenRazer's
+/// daemon looks at one 2 s after it appears and reads it for another second.
+/// One that goes in that time ends the thread that adds devices, and the
+/// daemon lists nothing new until it's restarted (seen with 3.12.4 and a
+/// mouse that woke for two seconds).
+pub const SETTLE_MS: u64 = 10_000;
 pub const QUIET_BEFORE_DESTROY_MS: u64 = 200;
 /// How long a 0x04 answer waits for OpenRazer's GET before recycling anyway.
 pub const RECYCLE_WAIT_MS: u64 = 2_000;
@@ -109,8 +115,8 @@ pub struct VirtualDevice {
     /// The real serial it was last published with, kept by the lane's
     /// device when this one goes. A first read that gives it again is enough.
     pub known: Option<[u8; 32]>,
-    /// The last failure logged, and its delay.
-    pub told: Option<(String, u64)>,
+    /// The last failure logged.
+    pub told: Option<String>,
     /// The wired device of the model is another unit, by its serial.
     pub beside: bool,
     /// What the driver took when the device was last published.
@@ -168,15 +174,15 @@ impl VirtualDevice {
         )
     }
 
-    /// Remembers a failure. True when it is news: another reason or delay.
-    fn tell(&mut self, why: &str, delay: u64) -> bool {
-        let old = self.told.replace((why.to_owned(), delay));
-        old.is_none_or(|(w, d)| w != why || d != delay)
+    /// Remembers a failure. True when it is news.
+    fn tell(&mut self, why: &str) -> bool {
+        let old = self.told.replace(why.to_owned());
+        old.is_none_or(|old| old != why)
     }
 
     /// A retryable failure: try again after the backoff. Logged when the
-    /// reason or the delay changes, so a device that keeps failing the same
-    /// way between signs of life doesn't fill the log. True when logged.
+    /// reason changes, so a sleeping device doesn't fill the log. True when
+    /// logged.
     pub fn fail(&mut self, now: u64, why: &str) -> bool {
         self.waiting_for_device = false;
         self.waiting_for_probe = false;
@@ -185,9 +191,9 @@ impl VirtualDevice {
         if self.fast_until.is_some_and(|until| now < until) {
             delay = delay.min(DEPARTURE_CAP_MS);
         }
-        let news = self.tell(why, delay);
+        let news = self.tell(why);
         if news {
-            eprintln!("openrazer {}: {why}; retrying in {delay} ms", self.who);
+            eprintln!("openrazer {}: {why}; trying again", self.who);
         }
         self.phase = Phase::Idle {
             at: now + delay,
@@ -209,7 +215,7 @@ impl VirtualDevice {
     /// Something that won't fix itself quickly.
     pub fn block(&mut self, now: u64, why: &str) {
         self.waiting_for_probe = false;
-        if self.tell(why, BLOCKED_RETRY_MS) {
+        if self.tell(why) {
             eprintln!("openrazer {}: {why}; retrying in 5 minutes", self.who);
         }
         self.phase = Phase::Blocked {
@@ -257,7 +263,7 @@ impl VirtualDevice {
     /// The state the snapshot shows, and why.
     #[must_use]
     pub fn state(&self) -> (OpenRazerState, Option<&str>) {
-        let why = self.told.as_ref().map(|(why, _)| why.as_str());
+        let why = self.told.as_deref();
         match &self.phase {
             Phase::Live(_) => (OpenRazerState::Live, None),
             Phase::Cable => (OpenRazerState::Cable, None),
@@ -388,6 +394,8 @@ pub struct SetState {
 pub struct Live {
     /// The device's id with the keeper.
     pub id: u64,
+    /// Its phys after the prefix. The keeper takes one device of a label.
+    pub label: String,
     pub contract: Contract,
     pub created: u64,
     pub started: bool,
@@ -458,9 +466,10 @@ fn with_storage(request: &Report, storage: u8) -> Report {
 
 impl Live {
     #[must_use]
-    pub fn new(id: u64, contract: Contract, now: u64) -> Self {
+    pub fn new(id: u64, label: String, contract: Contract, now: u64) -> Self {
         Self {
             id,
+            label,
             contract,
             created: now,
             started: false,
@@ -634,7 +643,11 @@ const _: () = assert!(REPORT_LEN == 90);
 /// the keeper unbinds the driver, until the keeper says it is gone.
 pub struct Teardown {
     pub live: Box<Live>,
+    /// When the keeper was told, or will be if `held`.
     pub started: u64,
+    /// Too new to go yet (`SETTLE_MS`). A device that comes back meanwhile
+    /// gets this one again.
+    pub held: bool,
 }
 
 #[cfg(test)]
@@ -716,7 +729,7 @@ mod tests {
         logged.push(v.fail(5_000, "serial read failed"));
         v.failures = 5;
         logged.push(v.fail(5_100, "serial read failed"));
-        assert_eq!(logged, [true, false, false, true, true]);
+        assert_eq!(logged, [true, false, false, true, false]);
         let state = (OpenRazerState::Retrying, Some("serial read failed"));
         assert_eq!(v.state(), state);
     }
@@ -864,7 +877,7 @@ mod tests {
     }
 
     fn live() -> Live {
-        Live::new(1, Contract::Native, 0)
+        Live::new(1, "native-1".into(), Contract::Native, 0)
     }
 
     /// A SET sent once and waiting for its answer.
@@ -940,7 +953,7 @@ mod tests {
 
     #[test]
     fn virtual_gets_fail_instead() {
-        let mut live = Live::new(1, Contract::Virtual, 0);
+        let mut live = Live::new(1, "native-1".into(), Contract::Virtual, 0);
         let request = report::build(0x1f, 0x07, 0x80, &[0, 0]);
         live.started = true;
         // Waiting in the kernel, and kept for a later GET.

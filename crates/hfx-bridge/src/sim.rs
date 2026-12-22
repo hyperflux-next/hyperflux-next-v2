@@ -925,6 +925,7 @@ impl SimHidraw {
             sys_module: sysfs.join("module"),
             hid_drivers: sysfs.join("drivers"),
             uevents: Some(OwnedFd::from(theirs)),
+            settle_ms: crate::vdev::SETTLE_MS,
         })
     }
 
