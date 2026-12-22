@@ -873,7 +873,10 @@ The bridge asks when no one else holds the device's lease, and holds it as
 meanwhile waits for the probe to finish, a few milliseconds, rather than
 failing with "not sent". Drawn lighting would lose a frame to it
 otherwise. A client asking for the lease meanwhile is still told it's
-taken. A non-matching or busy
+taken. A probe that finds a client holding the lease is put off by 2 s, then
+by 10 s. After that it goes out between the client's reports, as an app that
+draws without a pause never lets go. It waits for bench as long as that
+takes. A non-matching or busy
 answer is retried after 2 s, 10 s and 60 s. A 0x04 answer stops the probes
 until the next evidence. Probes never write.
 
@@ -915,8 +918,8 @@ The checks:
 - An online mouse with no charge reading or check for 60 s gets one then.
 
 A check is a battery probe, so the probe rules above apply. Those are the
-lease (an app holding the device puts the check off by the probe's 2 s
-retry), the match rules, the 2 s gap and the pause. Devices that aren't
+lease (an app holding the device puts the check off by 2 s, then 10 s),
+the match rules, the 2 s gap and the pause. Devices that aren't
 online aren't asked. A pending lift or put-down check holds back the
 once-a-minute one. Any 07/84 answer or status report counts as a reading,
 whoever asked for it.

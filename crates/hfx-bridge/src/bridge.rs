@@ -1064,7 +1064,7 @@ impl Bridge {
             }
         }
         for (key, lane) in start {
-            let started = self.leases.take_for_probe(key, lane)
+            let started = (self.leases.take_for_probe(key, lane) || self.beside_client(key, lane))
                 && self
                     .submit(
                         key,
@@ -1087,6 +1087,22 @@ impl Bridge {
                 self.release_internal(key, lane, &Holder::HyperFlux);
             }
         }
+    }
+
+    /// Whether a battery query may go out although a client has the device.
+    /// The first two tries wait for it to let go. An app that draws without a
+    /// pause never does, and the queue keeps the query and its reports apart.
+    /// Bench measures, and always gets the device to itself.
+    fn beside_client(&self, rx: u64, lane: Lane) -> bool {
+        let device = self.receivers.get(&rx).and_then(|r| r.device(lane));
+        if device.is_none_or(|d| d.probe.retries < 2) {
+            return false;
+        }
+        let held = self.leases.on_device(rx, lane);
+        let client = held.is_some_and(|l| matches!(l.holder, Holder::Client { .. }));
+        let bench =
+            |p: &Pending| (p.rx, p.lane) == (rx, lane) && matches!(p.origin, Origin::Bench { .. });
+        client && !self.jobs.values().any(bench)
     }
 
     /// A command the device's list lacks: counted, and logged at most once

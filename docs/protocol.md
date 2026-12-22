@@ -358,7 +358,9 @@ A lease ends when it is released or expires, when its connection closes,
 when the receiver goes away, or when another device pairs on that lane.
 The bridge's OpenRazer route and its own battery queries take leases too.
 An application can therefore be told `busy` with holder `OpenRazer` or
-`HyperFlux`.
+`HyperFlux`. When a client holds a device without a break, the bridge puts
+its battery query off for 12 s and then sends it between the client's
+reports.
 
 ### renew-lease
 

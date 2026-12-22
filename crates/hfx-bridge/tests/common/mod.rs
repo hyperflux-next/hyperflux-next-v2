@@ -461,7 +461,7 @@ pub fn seq(n: u64) -> Sequence {
     Sequence::new(n).unwrap()
 }
 
-pub fn wait_for(seconds: u64, check: impl Fn() -> bool) {
+pub fn wait_for(seconds: u64, mut check: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(seconds);
     while !check() {
         assert!(Instant::now() < deadline, "condition not reached");
