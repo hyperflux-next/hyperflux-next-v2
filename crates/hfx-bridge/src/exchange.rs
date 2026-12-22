@@ -8,7 +8,9 @@
 
 use crate::state::lane_index;
 use crate::transport::{Control, Failure, NotSent, Timing, Uncertain};
-use crate::wire::{EXCHANGE_TIMEOUT_MAX_MS, GAP_AWAKE, GAP_TIGHT, Gap, same_arguments};
+use crate::wire::{
+    EXCHANGE_TIMEOUT_MAX_MS, GAP_AWAKE, GAP_TIGHT, Gap, LEARN_AWAKE, same_arguments,
+};
 use hfx_proto::messages::Lane;
 use hfx_proto::report::{self, Report};
 use rustix::event::{EventfdFlags, eventfd};
@@ -39,7 +41,8 @@ pub enum Outcome {
         gets: u8,
         rereads: [u8; 2],
         elapsed_us: u32,
-        /// The wait wasn't raised: the last answer couldn't pass for this one's.
+        /// It can teach the device's wait: that wasn't raised (the last answer
+        /// couldn't pass for this one's), and the device wasn't idle.
         fresh: bool,
         /// The receiver's gap between the lanes, when this exchange made it grow.
         gap_us: Option<u16>,
@@ -149,6 +152,8 @@ impl Worker {
                     }
                     let start = Instant::now();
                     let keyboard = heard[lane_index(Lane::Keyboard)];
+                    let awake = heard[lane_index(work.lane)]
+                        .is_some_and(|at| start.duration_since(at) < LEARN_AWAKE);
                     let tight = at_gap_end(ended, work.lane, &gap, keyboard, start);
                     let (lane, request, unrouted) = (work.lane, &work.request, work.unrouted);
                     let out =
@@ -178,7 +183,7 @@ impl Worker {
                         gets: out.gets,
                         rereads: out.rereads,
                         elapsed_us: u32::try_from(start.elapsed().as_micros()).unwrap_or(u32::MAX),
-                        fresh,
+                        fresh: fresh && awake,
                         gap_us,
                     };
                     notify.send(Done { job, outcome });
@@ -374,6 +379,13 @@ mod tests {
 
     /// Runs the jobs one after another, each with this many ms to go.
     fn run(jobs: &[(Lane, Report, u64)]) -> (Vec<(Lane, Instant, Timing)>, Vec<Outcome>) {
+        run_after(jobs, Duration::ZERO)
+    }
+
+    fn run_after(
+        jobs: &[(Lane, Report, u64)],
+        pause: Duration,
+    ) -> (Vec<(Lane, Instant, Timing)>, Vec<Outcome>) {
         let seen = Seen::default();
         let done = Completions::new().unwrap();
         let mut worker = Worker::start(Box::new(Echo(seen.clone())), done.notify()).unwrap();
@@ -393,6 +405,7 @@ mod tests {
                 repeat_wait_us: 3_000,
                 unrouted: false,
             };
+            thread::sleep(pause);
             worker.push(Queued {
                 job,
                 work,
@@ -436,6 +449,18 @@ mod tests {
             (3_000, false),
         ];
         assert_eq!(timing, expected);
+    }
+
+    #[test]
+    fn idle_device_teaches_nothing() {
+        let taught = |pause| {
+            let jobs = [row(0), row(1)].map(|r| (Lane::Keyboard, r, 1_000));
+            let (_, outcomes) = run_after(&jobs, pause);
+            let fresh = |o: &Outcome| matches!(o, Outcome::Exchange { fresh: true, .. });
+            outcomes.iter().map(fresh).collect::<Vec<_>>()
+        };
+        assert_eq!(taught(Duration::ZERO), [false, true]);
+        assert_eq!(taught(LEARN_AWAKE), [false, false]);
     }
 
     #[test]

@@ -412,6 +412,10 @@ pub const LEARN_STEP_US: u16 = 500;
 /// At 2 ms both tested devices often needed another read. 8 ms is 2.x's wait.
 pub const LEARN_MIN_US: u16 = 2_000;
 pub const LEARN_MAX_US: u16 = 8_000;
+/// The first request after a quiet second doesn't teach. The DeathStalker
+/// takes about 13 ms for it and 4 ms for the next ones, and with a battery
+/// query now and then as the only traffic every wait ended at the maximum.
+pub const LEARN_AWAKE: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Learned {

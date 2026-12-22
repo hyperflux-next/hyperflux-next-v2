@@ -537,6 +537,9 @@ fn learn(h: &Harness, lane: Lane, answers: &[u64], queries: &[Report], n: usize)
     h.sim.set_answer_after(0, lane, answers);
     let (mut c, token, lease) = common::leased(h, &["native-routes"], lane);
     let timeout = ExchangeTimeoutMs::new(1000).unwrap();
+    // The first request after a pause doesn't count.
+    c.transact(&lease, &token, queries.last().unwrap(), timeout)
+        .unwrap();
     let mut window = |_| {
         for query in queries.iter().cycle().take(50) {
             c.transact(&lease, &token, query, timeout).unwrap();

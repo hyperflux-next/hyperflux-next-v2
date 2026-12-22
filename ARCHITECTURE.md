@@ -206,6 +206,12 @@ The exchange thread makes these calls because it knows what the receiver
 answered last. A busy answer at the first read counts as too early, the
 same as needing a second read. An asleep answer counts neither way.
 
+A request more than a second after the lane's last answer is left out too.
+After a quiet minute the DeathStalker V2 Pro TKL took about 13 ms over the
+first one and 4 ms over those behind it. Where nothing but a battery query
+now and then reaches the device, every request is such a first one, and the
+wait used to climb to 8 ms and stay there.
+
 The wait has no effect on the match rules, the busy handling, the re-reads
 or the deadline. The snapshot carries it as `first_get`, with `saved_us`
 when it went on from a kept wait. `hyperfluxctl devices` shows it.
