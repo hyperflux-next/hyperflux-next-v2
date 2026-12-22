@@ -98,7 +98,7 @@ Apart from the journal, nothing else outlasts the services:
   stops.
 - Your own socket, `/run/user/<uid>/hyperflux-next-bridge.sock`, goes
   when its unit stops.
-- The bridge keeps its last 1024 receiver events and query answers in
+- The bridge keeps its last 768 receiver events and 256 query answers in
   memory, for `capture`.
 
 Both services log to the system journal. They record:
