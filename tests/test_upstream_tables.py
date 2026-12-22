@@ -121,7 +121,8 @@ def test_openrazer_parts():
         _, values, table = found[driver]
         assert version == PIN["OPENRAZER_VERSION"] and tables == [driver] == [part["driver"]], label(device)
         assert macro in table and values[macro] == pid, label(device)
-        assert any(values.get(m) == device["wired_product_id"] for m in table), label(device)
+        cable = device.get("wired_product_id")
+        assert cable is None or any(values.get(m) == cable for m in table), label(device)
         assert named == [part["class"]] and classes[part["class"]]["driver"] == driver, label(device)
         assert classes[part["class"]].get("regex") == part.get("event_file_regex"), label(device)
 

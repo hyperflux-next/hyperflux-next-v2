@@ -13,11 +13,13 @@
 #
 # Device fields:
 #   product_id        id the device has through the receiver (its wireless id)
-#   wired_product_id  id on a USB cable
+#   wired_product_id  id on a USB cable; left out for a device with a
+#                     replaceable battery, or when it isn't known
 #   name              OpenRazer's name for the wireless device without
 #                     "(Wireless)"; OpenRGB's name when OpenRazer lacks it
 #   tier              tested   used through the receiver on real hardware
-#                     checked  Razer lists it for the HyperFlux V2, OpenRazer
+#                     checked  Razer lists it for the HyperFlux V2, on its
+#                              pages or in Synapse's pairing table, OpenRazer
 #                              3.12.5 or OpenRGB 1.1 drives it, and the entry
 #                              matches theirs; not yet tested through the
 #                              receiver
@@ -91,6 +93,235 @@ lists = { "Basilisk V4 Pro" = [0x00e3] }
 url = "https://www.razer.com/gaming-mice/razer-basilisk-v4-hyperspeed"
 seen = "2026-10-26"
 lists = { "Basilisk V4 HyperSpeed" = [0x00ea] }
+
+# The table Synapse goes by when it pairs devices: what pairs with the
+# receiver (its entry 0x00cf), whether or not it charges on the mat. Only the
+# devices no page above lists are kept here.
+[sources.razer-synapse-pairing]
+url = "https://apps.razer.com/synapse/dashboard/DualDongleCompatibleDevices.json"
+seen = "2026-12-22"
+lists = { "Viper Ultimate" = [0x007b], "Basilisk X HyperSpeed" = [0x0083], "Basilisk Ultimate" = [0x0088], "DeathAdder V2 X HyperSpeed" = [0x009c], "Viper V2 Pro" = [0x00a6], "DeathAdder V3 Pro" = [0x00b7], "DeathAdder V4 Pro" = [0x00bf], "Viper V3 Pro" = [0x00c1], "DeathAdder V3 HyperSpeed" = [0x00c5], "Viper V3 Pro SE" = [0x00df], "BlackWidow V3 Mini HyperSpeed" = [0x0271], "Joro" = [0x02da], "Viper V4 HyperSpeed" = [0xb005], "DeathAdder V4 HyperSpeed" = [0xb007], "Basilisk V3 Pro 35K Xbox 25 Anniversary Edition" = [0xb00b] }
+
+[[device]]
+product_id = 0x007b
+wired_product_id = 0x007a
+kind = "mouse"
+name = "Razer Viper Ultimate"
+tier = "checked"
+charge = "none"
+first_get_delay_us = 6000
+commands = [
+    "00:04:2",
+    "00:05:1",
+    "00:81:2",
+    "00:82:22",
+    "00:84:2",
+    "00:85:1",
+    "00:86:2",
+    "03:01:5",
+    "03:10:1",
+    "04:05:7",
+    "04:06:38",
+    "04:85:7",
+    "04:86:38",
+    "07:01:1",
+    "07:03:2",
+    "07:80:2",
+    "07:81:1",
+    "07:83:2",
+    "07:84:2",
+    "0f:02:6,9,12",
+    "0f:03:8,71",
+    "0f:04:3",
+    "0f:81:80",
+    "0f:84:3",
+]
+
+[device.openrazer]
+driver = "razermouse"
+class = "RazerViperUltimateWireless"
+event_file_regex = '.*Razer_Razer_Viper_Ultimate_Dongle-if0(1|2)-event-kbd'
+serial_transaction_id = 0xff
+
+[device.openrgb]
+key = "viper_ultimate_wireless_device"
+transaction_id = 0x3f
+rows = 1
+columns = 1
+
+[device.sources]
+razer = ["razer-synapse-pairing"]
+openrazer = "3.12.5 razermouse USB_DEVICE_ID_RAZER_VIPER_ULTIMATE_WIRELESS"
+openrgb = "1.1 viper_ultimate_wireless_device"
+public = []
+reports = []
+
+[[device]]
+product_id = 0x0083
+kind = "mouse"
+name = "Razer Basilisk X HyperSpeed"
+tier = "checked"
+charge = "none"
+first_get_delay_us = 6000
+commands = [
+    "00:04:2",
+    "00:05:1",
+    "00:81:2",
+    "00:82:22",
+    "00:84:2",
+    "00:85:1",
+    "04:05:7",
+    "04:06:38",
+    "04:85:7",
+    "04:86:38",
+    "07:01:1",
+    "07:03:2",
+    "07:80:2",
+    "07:81:1",
+    "07:83:2",
+    "07:84:2",
+]
+
+[device.openrazer]
+driver = "razermouse"
+class = "RazerBasiliskXHyperSpeed"
+event_file_regex = '.*Razer_Basilisk_X_HyperSpeed-if0(1|2)-event-kbd'
+serial_transaction_id = 0xff
+
+[device.sources]
+razer = ["razer-synapse-pairing"]
+openrazer = "3.12.5 razermouse USB_DEVICE_ID_RAZER_BASILISK_X_HYPERSPEED"
+public = []
+reports = []
+
+[[device]]
+product_id = 0x0088
+wired_product_id = 0x0086
+kind = "mouse"
+name = "Razer Basilisk Ultimate"
+tier = "checked"
+charge = "none"
+first_get_delay_us = 6000
+commands = [
+    "00:04:2",
+    "00:05:1",
+    "00:81:2",
+    "00:82:22",
+    "00:84:2",
+    "00:85:1",
+    "00:86:2",
+    "03:01:5",
+    "03:10:1",
+    "04:05:7",
+    "04:85:7",
+    "07:01:1",
+    "07:03:2",
+    "07:80:2",
+    "07:81:1",
+    "07:83:2",
+    "07:84:2",
+    "0f:02:6,9,12",
+    "0f:03:47,71",
+    "0f:04:3",
+    "0f:81:80",
+    "0f:84:3",
+]
+
+[device.openrazer]
+driver = "razermouse"
+class = "RazerBasiliskUltimateReceiver"
+event_file_regex = '.*Razer_Basilisk_Ultimate_Dongle-if0(1|2)-event-kbd'
+serial_transaction_id = 0x1f
+
+[device.openrgb]
+key = "basilisk_ultimate_wireless_device"
+transaction_id = 0x1f
+rows = 1
+columns = 14
+
+[device.sources]
+razer = ["razer-synapse-pairing"]
+openrazer = "3.12.5 razermouse USB_DEVICE_ID_RAZER_BASILISK_ULTIMATE_RECEIVER"
+openrgb = "1.1 basilisk_ultimate_wireless_device"
+public = []
+reports = []
+
+[[device]]
+product_id = 0x009c
+kind = "mouse"
+name = "Razer DeathAdder V2 X HyperSpeed"
+tier = "checked"
+charge = "none"
+first_get_delay_us = 6000
+commands = [
+    "00:04:2",
+    "00:05:1",
+    "00:81:2",
+    "00:82:22",
+    "00:84:2",
+    "00:85:1",
+    "04:05:7",
+    "04:06:38",
+    "04:85:7",
+    "04:86:38",
+    "07:01:1",
+    "07:03:2",
+    "07:80:2",
+    "07:81:1",
+    "07:83:2",
+    "07:84:2",
+]
+
+[device.openrazer]
+driver = "razermouse"
+class = "RazerDeathAdderV2XHyperSpeed"
+event_file_regex = '.*Razer_DeathAdder_V2_X_HyperSpeed_000000000000-if0(1|2)-event-kbd'
+serial_transaction_id = 0x1f
+
+[device.sources]
+razer = ["razer-synapse-pairing"]
+openrazer = "3.12.5 razermouse USB_DEVICE_ID_RAZER_DEATHADDER_V2_X_HYPERSPEED"
+public = []
+reports = []
+
+[[device]]
+product_id = 0x00a6
+wired_product_id = 0x00a5
+kind = "mouse"
+name = "Razer Viper V2 Pro"
+tier = "checked"
+charge = "none"
+first_get_delay_us = 6000
+commands = [
+    "00:04:2",
+    "00:05:1",
+    "00:81:2",
+    "00:82:22",
+    "00:84:2",
+    "00:85:1",
+    "04:05:7",
+    "04:06:38",
+    "04:85:7",
+    "04:86:38",
+    "07:01:1",
+    "07:03:2",
+    "07:80:2",
+    "07:81:1",
+    "07:83:2",
+    "07:84:2",
+]
+
+[device.openrazer]
+driver = "razermouse"
+class = "RazerViperV2ProWireless"
+event_file_regex = '.*usb-Razer_Razer_Viper_V2_Pro_000000000000-if0(1|2)-event-kbd'
+serial_transaction_id = 0x1f
+
+[device.sources]
+razer = ["razer-synapse-pairing"]
+openrazer = "3.12.5 razermouse USB_DEVICE_ID_RAZER_VIPER_V2_PRO_WIRELESS"
+public = []
+reports = []
 
 [[device]]
 product_id = 0x00a8
@@ -261,6 +492,163 @@ public = ["openrazer#2105", "openrazer#2179"]
 reports = []
 
 [[device]]
+product_id = 0x00b7
+wired_product_id = 0x00b6
+kind = "mouse"
+name = "Razer DeathAdder V3 Pro"
+tier = "checked"
+charge = "none"
+first_get_delay_us = 6000
+commands = [
+    "00:04:2",
+    "00:05:1",
+    "00:81:2",
+    "00:82:22",
+    "00:84:2",
+    "00:85:1",
+    "04:05:7",
+    "04:06:38",
+    "04:85:7",
+    "04:86:38",
+    "07:01:1",
+    "07:03:2",
+    "07:80:2",
+    "07:81:1",
+    "07:83:2",
+    "07:84:2",
+]
+
+[device.openrazer]
+driver = "razermouse"
+class = "RazerDeathAdderV3ProWireless"
+event_file_regex = '.*usb-Razer_Razer_DeathAdder_V3_Pro_000000000000-if0(1|2)-event-kbd'
+serial_transaction_id = 0x1f
+
+[device.sources]
+razer = ["razer-synapse-pairing"]
+openrazer = "3.12.5 razermouse USB_DEVICE_ID_RAZER_DEATHADDER_V3_PRO_WIRELESS"
+public = []
+reports = []
+
+[[device]]
+product_id = 0x00bf
+wired_product_id = 0x00be
+kind = "mouse"
+name = "Razer DeathAdder V4 Pro"
+tier = "checked"
+charge = "none"
+first_get_delay_us = 6000
+commands = [
+    "00:04:2",
+    "00:40:2",
+    "00:81:2",
+    "00:82:22",
+    "00:84:2",
+    "00:c0:1",
+    "04:05:7",
+    "04:06:38",
+    "04:85:7",
+    "04:86:38",
+    "07:01:1",
+    "07:03:2",
+    "07:80:2",
+    "07:81:1",
+    "07:83:2",
+    "07:84:2",
+]
+
+[device.openrazer]
+driver = "razermouse"
+class = "RazerDeathAdderV4ProWireless"
+event_file_regex = '.*usb-Razer_DeathAdder_V4_Pro_[0-9A-F]+-if0(1|2)-event-kbd'
+serial_transaction_id = 0x1f
+
+[device.sources]
+razer = ["razer-synapse-pairing"]
+openrazer = "3.12.5 razermouse USB_DEVICE_ID_RAZER_DEATHADDER_V4_PRO_WIRELESS"
+public = []
+reports = []
+
+[[device]]
+product_id = 0x00c1
+wired_product_id = 0x00c0
+kind = "mouse"
+name = "Razer Viper V3 Pro"
+tier = "checked"
+charge = "none"
+first_get_delay_us = 6000
+commands = [
+    "00:04:2",
+    "00:40:2",
+    "00:81:2",
+    "00:82:22",
+    "00:84:2",
+    "00:c0:1",
+    "04:05:7",
+    "04:06:38",
+    "04:85:7",
+    "04:86:38",
+    "07:01:1",
+    "07:03:2",
+    "07:10:1",
+    "07:80:2",
+    "07:81:1",
+    "07:83:2",
+    "07:84:2",
+]
+
+[device.openrazer]
+driver = "razermouse"
+class = "RazerViperV3ProWireless"
+event_file_regex = '.*usb-Razer_Razer_Viper_V3_Pro-if0(1|2)-event-kbd'
+serial_transaction_id = 0x1f
+
+[device.sources]
+razer = ["razer-synapse-pairing"]
+openrazer = "3.12.5 razermouse USB_DEVICE_ID_RAZER_VIPER_V3_PRO_WIRELESS"
+public = []
+reports = []
+
+[[device]]
+product_id = 0x00c5
+wired_product_id = 0x00c4
+kind = "mouse"
+name = "Razer DeathAdder V3 HyperSpeed"
+tier = "checked"
+charge = "none"
+first_get_delay_us = 6000
+commands = [
+    "00:04:2",
+    "00:05:1",
+    "00:81:2",
+    "00:82:22",
+    "00:84:2",
+    "00:85:1",
+    "04:05:7",
+    "04:06:38",
+    "04:85:7",
+    "04:86:38",
+    "07:01:1",
+    "07:03:2",
+    "07:80:2",
+    "07:81:1",
+    "07:83:2",
+    "07:84:2",
+]
+
+[device.openrazer]
+driver = "razermouse"
+class = "RazerDeathAdderV3HyperSpeedWireless"
+event_file_regex = '.*usb-Razer_Razer_DeathAdder_V3_HyperSpeed_000000000000-if0(1|2)-event-kbd'
+serial_transaction_id = 0x1f
+
+[device.sources]
+razer = ["razer-synapse-pairing"]
+openrazer = "3.12.5 razermouse USB_DEVICE_ID_RAZER_DEATHADDER_V3_HYPERSPEED_WIRELESS"
+public = []
+reports = []
+
+[[device]]
 product_id = 0x00cd
 wired_product_id = 0x00cc
 kind = "mouse"
@@ -403,6 +791,21 @@ public = ["openrazer#2583"]
 reports = []
 
 [[device]]
+product_id = 0x00df
+wired_product_id = 0x00de
+kind = "mouse"
+name = "Razer Viper V3 Pro SE"
+tier = "listed"
+charge = "none"
+first_get_delay_us = 6000
+commands = []
+
+[device.sources]
+razer = ["razer-synapse-pairing"]
+public = []
+reports = []
+
+[[device]]
 product_id = 0x00e3
 wired_product_id = 0x00e2
 kind = "mouse"
@@ -515,6 +918,54 @@ razer = ["razer-hyperflux-v2", "razer-hyperflux-v2-launch"]
 openrazer = "3.12.5 razerkbd USB_DEVICE_ID_RAZER_BLACKWIDOW_V3_PRO_WIRELESS"
 openrgb = "1.1 blackwidow_v3_pro_wireless_device"
 public = ["openrazer#1279", "openrazer#1322", "openrazer#2024"]
+reports = []
+
+[[device]]
+product_id = 0x0271
+wired_product_id = 0x0258
+kind = "keyboard"
+name = "Razer BlackWidow V3 Mini HyperSpeed"
+tier = "checked"
+charge = "none"
+first_get_delay_us = 6000
+commands = [
+    "00:04:2",
+    "00:81:2",
+    "00:82:22",
+    "00:84:2",
+    "00:86:2",
+    "03:00:3",
+    "03:02:3",
+    "03:80:3",
+    "03:82:3",
+    "07:80:2",
+    "07:84:2",
+    "0f:02:6,9,12",
+    "0f:03:53,71",
+    "0f:04:3",
+    "0f:81:80",
+    "0f:84:3",
+]
+
+[device.openrazer]
+driver = "razerkbd"
+class = "RazerBlackWidowV3MiniHyperSpeedWireless"
+event_file_regex = '.*BlackWidow_V3_Mini_000000000000(-if01)?-event-mouse'
+serial_transaction_id = 0xff
+key_event_link = "BlackWidow_V3_Mini_000000000000-if01-event-mouse"
+key_link_overlaps = ["RazerBlackWidowV3MiniHyperSpeedWired"]
+
+[device.openrgb]
+key = "blackwidow_v3_mini_wireless_device"
+transaction_id = 0x9f
+rows = 5
+columns = 16
+
+[device.sources]
+razer = ["razer-synapse-pairing"]
+openrazer = "3.12.5 razerkbd USB_DEVICE_ID_RAZER_BLACKWIDOW_V3_MINI_HYPERSPEED_WIRELESS"
+openrgb = "1.1 blackwidow_v3_mini_wireless_device"
+public = []
 reports = []
 
 [[device]]
@@ -756,4 +1207,62 @@ razer = ["razer-hyperflux-v2"]
 openrazer = "3.12.5 razerkbd USB_DEVICE_ID_RAZER_BLACKWIDOW_V4_TENKEYLESS_HYPERSPEED_WIRELESS"
 openrgb = "1.1 blackwidow_v4_tkl_wireless_device"
 public = ["openrazer#2554", "openrazer#2579"]
+reports = []
+
+[[device]]
+product_id = 0x02da
+wired_product_id = 0x02cd
+kind = "keyboard"
+name = "Razer Joro"
+tier = "listed"
+charge = "none"
+first_get_delay_us = 6000
+commands = []
+
+[device.sources]
+razer = ["razer-synapse-pairing"]
+public = []
+reports = []
+
+[[device]]
+product_id = 0xb005
+kind = "mouse"
+name = "Razer Viper V4 HyperSpeed"
+tier = "listed"
+charge = "none"
+first_get_delay_us = 6000
+commands = []
+
+[device.sources]
+razer = ["razer-synapse-pairing"]
+public = []
+reports = []
+
+[[device]]
+product_id = 0xb007
+kind = "mouse"
+name = "Razer DeathAdder V4 HyperSpeed"
+tier = "listed"
+charge = "none"
+first_get_delay_us = 6000
+commands = []
+
+[device.sources]
+razer = ["razer-synapse-pairing"]
+public = []
+reports = []
+
+[[device]]
+product_id = 0xb00b
+wired_product_id = 0xb00a
+kind = "mouse"
+name = "Razer Basilisk V3 Pro 35K Xbox 25 Anniversary Edition"
+tier = "listed"
+charge = "none"
+first_get_delay_us = 6000
+commands = []
+
+[device.sources]
+razer = ["razer-synapse-pairing"]
+public = []
 reports = []

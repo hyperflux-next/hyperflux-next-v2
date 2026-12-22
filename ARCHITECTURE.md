@@ -894,7 +894,7 @@ status reports.
 
 For a mouse on the pointer lane, the bridge asks on its own, with the
 pointer's movement as the hint (`hfx-bridge/src/charge.rs`). That covers the
-Basilisk V3 Pro 35K and the five checked mice. The watch is tested on the
+Basilisk V3 Pro 35K and the checked mice. The watch is tested on the
 35K. There, charging cleared 4.3 s after a lift while the mouse kept moving,
 and came back at once on the mat.
 

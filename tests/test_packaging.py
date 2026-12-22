@@ -46,7 +46,8 @@ def test_hardware_page():
     for device in tomllib.loads(read("devices.toml"))["device"]:
         openrgb = "OpenRGB 1.1" if f"{device['product_id']:04x}" in newer else "OpenRGB"
         apps = [a for a, part in (("OpenRazer", "openrazer"), (openrgb, "openrgb")) if part in device]
-        row = (f"| `1532:{device['product_id']:04x}` | `1532:{device['wired_product_id']:04x}` "
+        cable = f"`1532:{device['wired_product_id']:04x}`" if "wired_product_id" in device else "none"
+        row = (f"| `1532:{device['product_id']:04x}` | {cable} "
                f"| {device['tier']} | {', '.join(apps)} |")
         assert row.replace("|  |", "| |") in page.replace("|  |", "| |"), device["name"]
 

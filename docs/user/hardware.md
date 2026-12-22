@@ -58,6 +58,35 @@ These differ from the table: Naga Pro V3, Blackwidow V4 Low
 Profile TKL, BlackWidow V4 Mini Hyperspeed and BlackWidow V4 Low-profile
 HyperSpeed.
 
+## Devices that only pair
+
+Razer's page for the mat doesn't list the devices below, so don't expect
+them to charge on it. Synapse pairs them with this receiver all the same.
+HyperFlux Next V2 treats them like the devices above. None has been tested
+here yet.
+
+| Device | Kind | Through the receiver | By cable | Status | Works in |
+| --- | --- | --- | --- | --- | --- |
+| Viper V3 Pro | mouse | `1532:00c1` | `1532:00c0` | checked | OpenRazer |
+| Viper V3 Pro SE | mouse | `1532:00df` | `1532:00de` | listed | |
+| Viper V2 Pro | mouse | `1532:00a6` | `1532:00a5` | checked | OpenRazer |
+| Viper Ultimate | mouse | `1532:007b` | `1532:007a` | checked | OpenRazer, OpenRGB |
+| DeathAdder V4 Pro | mouse | `1532:00bf` | `1532:00be` | checked | OpenRazer |
+| DeathAdder V3 Pro | mouse | `1532:00b7` | `1532:00b6` | checked | OpenRazer |
+| DeathAdder V3 HyperSpeed | mouse | `1532:00c5` | `1532:00c4` | checked | OpenRazer |
+| DeathAdder V2 X HyperSpeed | mouse | `1532:009c` | none | checked | OpenRazer |
+| Basilisk Ultimate | mouse | `1532:0088` | `1532:0086` | checked | OpenRazer, OpenRGB |
+| Basilisk X HyperSpeed | mouse | `1532:0083` | none | checked | OpenRazer |
+| BlackWidow V3 Mini HyperSpeed | keyboard | `1532:0271` | `1532:0258` | checked | OpenRazer, OpenRGB |
+| Viper V4 HyperSpeed | mouse | `1532:b005` | none | listed | |
+| DeathAdder V4 HyperSpeed | mouse | `1532:b007` | none | listed | |
+| Basilisk V3 Pro 35K Xbox 25 Anniversary Edition | mouse | `1532:b00b` | `1532:b00a` | listed | |
+| Joro | keyboard | `1532:02da` | `1532:02cd` | listed | |
+
+"None" in the cable column means a replaceable battery, or a cable id I
+don't know yet. The mice without lights still get their battery, DPI and
+polling rate in OpenRazer.
+
 ## The checked devices
 
 For lighting, the bridge passes on the same commands that OpenRazer and

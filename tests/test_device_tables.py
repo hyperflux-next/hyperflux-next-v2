@@ -79,7 +79,7 @@ def rust_devices():
         fields = dict(re.findall(r"^        (\w+): (.+?),?$", block, re.M))
         device = {
             "product_id": int(fields["product_id"], 16),
-            "wired_product_id": int(fields["wired_product_id"], 16),
+            "wired_product_id": int(fields["wired_product_id"].replace("NO_CABLE", "0"), 16),
             "kind": {"Kind::Mouse": "mouse", "Kind::Keyboard": "keyboard"}[fields["kind"]],
             "name": rust_string(fields["name"]),
             "tier": {
@@ -128,7 +128,8 @@ def test_rust_devices():
     for pid, expected in DEVICES.items():
         got = rust[pid]
         label = f"{pid:04x} {expected['name']}"
-        for key in ("wired_product_id", "kind", "name", "tier", "charge", "first_get_delay_us"):
+        assert got["wired_product_id"] == expected.get("wired_product_id", 0), label
+        for key in ("kind", "name", "tier", "charge", "first_get_delay_us"):
             assert got[key] == expected[key], f"{label}: {key}"
         assert got["commands"] == parse_commands(expected["commands"]), label
         want = expected.get("openrazer")
@@ -169,7 +170,7 @@ def test_catalog_rules():
         razer = device.get("openrazer")
         if razer:
             assert (razer.get("key_event_link") is not None) == (device["kind"] == "keyboard"), label
-            assert razer["serial_transaction_id"] == (0x1F if device["kind"] == "mouse" else 0xFF)
+            assert razer["serial_transaction_id"] in ((0x1F, 0xFF) if device["kind"] == "mouse" else (0xFF,))
 
 
 def test_key_links_match_own_device():
