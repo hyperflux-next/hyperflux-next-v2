@@ -5,11 +5,12 @@
 //! out by not having a field. Doctor's findings go in masked, as in
 //! `report`: no link names (those can carry serials), and `$USER` and
 //! `$(id -u)` for this login. `mask` gives receivers the aliases `report`
-//! and `capture` use too.
+//! and `capture` use too. `--preview` prints the same document and writes
+//! no file.
 
 use crate::doctor::{self, Assessment, Facts, SECURE_BOOT_VAR};
 use crate::system::System;
-use crate::{Context, EXIT_OK, Failure, commands, create_private, fix, print_json, utc};
+use crate::{Context, EXIT_OK, Failure, bridge, commands, create_private, fix, print_json, utc};
 use hfx_proto::PRODUCT_VERSION;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -17,20 +18,6 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAX_BUNDLE_BYTES: usize = 1_048_576;
-
-pub const INCLUDED: &[&str] = &[
-    "HyperFlux Next V2 version, kernel release and distribution",
-    "driver, bridge and Full integration state",
-    "Doctor findings and their advice",
-    "receivers and devices: model ids, presence, battery and who controls them",
-];
-
-pub const EXCLUDED: &[&str] = &[
-    "serial numbers, receiver ids and other stable identifiers",
-    "input link names, which can contain serial numbers",
-    "receiver reports and device replies",
-    "journal and terminal text",
-];
 
 /// `hfx-20261021T101500Z-1a2b3c4d`: readable time first, which makes
 /// bundles sort, and a short hash so two in the same second still differ.
@@ -67,11 +54,14 @@ fn distribution(ctx: &Context<'_>) -> Option<String> {
 pub fn shared_doctor(system: &System, facts: &Facts, mut assessment: Assessment) -> Value {
     let uid = system.uid.to_string();
     let runtime = format!("/run/user/{uid}/");
+    let named = format!("uid {uid}");
     let hide = |(k, v): &(&'static str, String)| {
         let v = match *k {
             "link" => "(link name left out)".to_owned(),
             "uid" if *v == uid => "$(id -u)".to_owned(),
-            _ => v.replace(&runtime, "/run/user/$(id -u)/"),
+            _ => v
+                .replace(&runtime, "/run/user/$(id -u)/")
+                .replace(&named, "uid $(id -u)"),
         };
         (*k, v)
     };
@@ -122,6 +112,17 @@ pub fn mask(value: &mut Value, aliases: &mut Vec<(String, String)>) {
     });
 }
 
+/// Leaves out a socket path given with `--socket` or the environment: a
+/// developer's own, and it may name them.
+pub fn hide_socket(value: &mut Value, socket: Option<&Path>) {
+    for candidate in bridge::candidates(socket) {
+        if candidate.path.is_absolute() && !candidate.path.starts_with("/run") {
+            let path = candidate.path.display().to_string();
+            strings(value, &mut |t| *t = t.replace(&path, "(own socket)"));
+        }
+    }
+}
+
 /// Interface number, driver and hidraw node with its owner, group and mode.
 fn interfaces(facts: &Facts) -> Value {
     let one = |i: &doctor::Interface| {
@@ -166,16 +167,6 @@ pub fn run(
     let (facts, assessment) = commands::assess(ctx, socket);
     let now = SystemTime::now();
     let id = bundle_id(&assessment, now);
-    let default = || PathBuf::from(format!("hyperflux-next-support-{id}.json"));
-    let path = output.map_or_else(default, Path::to_path_buf);
-    if preview {
-        let value = json!({
-            "bundle_id": id, "output": path, "mode": "0600", "file_written": false,
-            "included": INCLUDED, "excluded": EXCLUDED,
-        });
-        print_json(ctx.out, &value)?;
-        return Ok(EXIT_OK);
-    }
     let doctor = shared_doctor(ctx.system, &facts, assessment);
     let secure_boot = ctx
         .system
@@ -204,6 +195,13 @@ pub fn run(
         "receivers": receivers(&facts),
     });
     mask(&mut bundle, &mut Vec::new());
+    hide_socket(&mut bundle, socket);
+    if preview {
+        print_json(ctx.out, &bundle)?;
+        return Ok(EXIT_OK);
+    }
+    let default = || PathBuf::from(format!("hyperflux-next-support-{id}.json"));
+    let path = output.map_or_else(default, Path::to_path_buf);
     let failed = |why: String| Failure::new(format!("support bundle failed: {why}"));
     let bytes = serde_json::to_vec_pretty(&bundle).map_err(|e| failed(e.to_string()))?;
     if bytes.len() > MAX_BUNDLE_BYTES {

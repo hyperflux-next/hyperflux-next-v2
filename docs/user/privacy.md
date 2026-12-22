@@ -132,6 +132,7 @@ The same rules hold for all three:
 - Doctor's suggested commands use `$USER` for your login name and
   `$(id -u)` for your user id. So does its finding when your socket is
   missing.
+- A socket path of your own (`--socket`) is left out.
 
 What each one holds:
 
@@ -141,8 +142,7 @@ What each one holds:
   state. It also has Doctor's findings and suggested commands, and each
   device's model, presence, battery and the app controlling it. There
   are no receiver reports, device answers or journal text in it.
-  `support-bundle --preview` prints what a bundle holds and writes
-  nothing.
+  `support-bundle --preview` prints the bundle and writes no file.
 - `capture` starts with the bridge's snapshot. Then it has everything the
   bridge records for 60 seconds (or as long as `--seconds` says), which
   covers activity events, vendor reports and the answers to queries from

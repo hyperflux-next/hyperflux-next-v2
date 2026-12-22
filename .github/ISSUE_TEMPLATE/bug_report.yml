@@ -41,5 +41,5 @@ body:
     id: bundle
     attributes:
       label: Output of hyperfluxctl support-bundle --preview
-      description: It only shows what a bundle would contain. Attach the bundle itself only if the maintainer asks.
+      description: It prints the bundle and writes no file. It has no serial numbers, reports or logs.
       render: text

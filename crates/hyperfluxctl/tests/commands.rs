@@ -621,18 +621,31 @@ fn report_file() {
 
 #[test]
 fn support_bundle_preview() {
-    let setup = Setup::new(Script::default());
+    let setup = Setup::with(inventory_unread(), true);
     let json = setup.run(&["support-bundle", "--preview"]).json();
     assert_eq!(
-        (json["file_written"].as_bool(), json["mode"].as_str()),
-        (Some(false), Some("0600"))
+        json["receivers"][0]["devices"][0]["product_id"],
+        "1532:00cd"
     );
+    assert_shared_doctor(&json["doctor"]);
+    assert_private(&json.to_string());
     let id = json["bundle_id"].as_str().unwrap();
     assert!(
         id.starts_with("hfx-2") && id.len() == "hfx-20261021T101500Z-1a2b3c4d".len(),
         "{id}"
     );
-    assert!(!std::path::Path::new(json["output"].as_str().unwrap()).exists());
+    let written = format!("hyperflux-next-support-{id}.json");
+    assert!(!std::path::Path::new(&written).exists());
+    // A socket of the user's own may name them.
+    let own = [
+        "support-bundle",
+        "--preview",
+        "--socket",
+        "/home/robin/x.sock",
+    ];
+    let own = run(&setup.system, &own).out;
+    assert_private(&own);
+    assert!(own.contains("(own socket)"), "{own}");
 }
 
 #[test]
