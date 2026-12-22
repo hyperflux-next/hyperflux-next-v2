@@ -5,7 +5,7 @@
 mod common;
 
 use common::{FakeRunner, MockBridge, Script, ScriptedPrompt, Tree, healthy, run, system};
-use hfx_proto::messages::{Inventory, Presence, Support};
+use hfx_proto::messages::{Inventory, Presence, RouteAccess, Support};
 use hyperfluxctl::system::System;
 use std::os::unix::fs::PermissionsExt;
 
@@ -603,6 +603,9 @@ fn report_file() {
     // The fake runner has no journalctl. The report says the journal
     // couldn't be read rather than leaving it out.
     assert_eq!(json["journal"]["readable"], false);
+    let missing =
+        "\nNot in the report: the services' log (this login can't read the system journal).\n";
+    assert!(result.out.contains(missing), "{}", result.out);
     // Receiver ids are masked to a stable alias everywhere they appear.
     assert_private(&std::fs::read_to_string(&output).unwrap());
     assert_eq!(
@@ -617,6 +620,50 @@ fn report_file() {
             .error()
             .contains("already exists")
     );
+}
+
+/// A mouse the bridge has no commands for, and a keyboard that sleeps.
+#[test]
+fn report_without_routes() {
+    let mut script = Script::default();
+    common::listed_mouse(&mut script.snapshots[0].receivers[0].devices[0]);
+    let mouse = &mut script.routes.routes[1];
+    mouse.device_id = script.snapshots[0].receivers[0].devices[0]
+        .device_id
+        .clone();
+    (mouse.route_token, mouse.access) = (None, RouteAccess::Unsupported);
+    let (tree, runner) = (Tree::new(), FakeRunner::default());
+    healthy(&tree, &runner);
+    let journal = "journalctl -b -q -o cat --no-pager -u hyperflux-next-bridge.service \
+                   -u hyperflux-next-keeper.service";
+    runner.answer(journal, "device keeper connected\nbattery: 79%");
+    let system = system(&tree, &runner, &[]);
+    let bridge = MockBridge::start(script);
+    let path = tree.path("/report.json").display().to_string();
+    let line = |socket: &str| {
+        let line = format!("report --json --seconds 1 --output {path} --socket {socket}");
+        run(&system, &line.split(' ').collect::<Vec<_>>())
+    };
+    // No bridge, no report, and the name stays free.
+    let error = line("/nowhere.sock").error();
+    assert!(error.starts_with("can't reach the HyperFlux"), "{error}");
+    let result = line(&bridge.socket_arg());
+    assert_eq!(result.ok(), 0);
+    let why = "no device can be measured right now; Razer Basilisk V4 Pro: not supported yet; \
+               Razer DeathStalker V2 Pro TKL: asleep";
+    let left_out = serde_json::json!([format!("bench ({why})")]);
+    assert_eq!(
+        result.json(),
+        serde_json::json!({"output": path, "left_out": left_out})
+    );
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(json["bench"], serde_json::json!({"error": why}));
+    assert_eq!(json["devices"]["devices"][0]["support"], "listed");
+    assert_eq!(json["capture"]["events"].as_array().unwrap().len(), 2);
+    assert!(json["probe_receiver"]["receivers"].is_array());
+    let journal = serde_json::json!({"readable": true, "lines": ["device keeper connected"]});
+    assert_eq!(json["journal"], journal);
 }
 
 #[test]

@@ -153,7 +153,8 @@ What each one holds:
 - `report` has what `devices`, a guided capture, `bench --defaults`,
   Doctor and `probe receiver` print. From this boot's journal it adds the
   bridge and keeper lines about OpenRazer, refused commands, serial
-  reads, a device on its cable and the keeper.
+  reads, a device on its cable and the keeper. When the journal is long,
+  it takes them from the last 64 KiB.
 
 ## Who on the computer can see what
 

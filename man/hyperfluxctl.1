@@ -39,6 +39,9 @@ The driver line says how the bridge reaches the receiver:
 or
 .B hidraw not open to the bridge and keeper
 (the node's owner, group or mode is wrong).
+The bridge line says
+.B "running, but not answering"
+when systemd calls the bridge active and it stays silent.
 The keeper line says whether
 .B hyperflux\-next\-keeper.service
 runs and the bridge has it, as systemd reports it.
@@ -304,7 +307,7 @@ and
 .B $(id \-u)
 where they need your login name or user id.
 .B \-\-preview
-shows what would be written and writes nothing.
+prints that file's contents and writes nothing.
 .SH OPTIONS
 .TP
 .B \-\-json

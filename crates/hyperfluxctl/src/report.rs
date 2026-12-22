@@ -7,9 +7,12 @@
 //! bundle is.
 
 use crate::args::Bench;
-use crate::{Context, EXIT_OK, Failure, bridge, bundle, commands, create_private, probe, utc};
+use crate::{
+    Context, EXIT_OK, Failure, bridge, bundle, commands, create_private, lines, probe, utc,
+};
+use hfx_proto::client::Client;
 use hfx_proto::ids::{EventLimit, Sequence, WaitTimeoutMs};
-use hfx_proto::messages::{BenchQuery, Capture, DeviceKind, Snapshot};
+use hfx_proto::messages::{BenchQuery, Capture, DeviceKind, Lane, Snapshot};
 use hfx_proto::negotiation::FEATURE_CAPTURE;
 use serde_json::{Value, json};
 use std::io::Write;
@@ -37,23 +40,27 @@ fn bench_defaults() -> Bench {
     }
 }
 
-/// Runs a command that writes one JSON document to a throwaway context and
-/// gives back what it wrote. Errors from the command come straight back,
-/// and the report fails the same way the command would.
-fn gathered(
+/// Runs a command that writes one JSON document and gives back what it
+/// wrote. When the command fails, the section holds the reason, and
+/// `left_out` gets it too: the rest of the report is still worth having.
+fn section(
     ctx: &mut Context<'_>,
+    left_out: &mut Vec<String>,
+    name: &str,
     run: impl FnOnce(&mut Context<'_>) -> Result<i32, Failure>,
-) -> Result<Value, Failure> {
+) -> Value {
     let mut out = Vec::new();
-    {
-        let mut sub = Context {
-            out: &mut out,
-            system: ctx.system,
-            prompt: ctx.prompt,
-        };
-        run(&mut sub)?;
-    }
-    serde_json::from_slice(&out).map_err(|e| Failure::new(format!("couldn't read a section: {e}")))
+    let result = run(&mut Context {
+        out: &mut out,
+        system: ctx.system,
+        prompt: ctx.prompt,
+    });
+    let read =
+        result.and_then(|_| serde_json::from_slice(&out).map_err(|e| Failure::new(e.to_string())));
+    read.unwrap_or_else(|failure| {
+        left_out.push(format!("{name} ({})", failure.message));
+        json!({"error": failure.message})
+    })
 }
 
 /// The guided capture's steps: what to ask the owner to do, and whether
@@ -66,89 +73,90 @@ const PHASES: [(&str, bool); 5] = [
     ("Let the device sleep, then wake it.", false),
 ];
 
-fn has_mouse(snapshot: &Snapshot) -> bool {
-    snapshot
-        .receivers
-        .iter()
-        .flat_map(|r| &r.devices)
-        .any(|d| d.kind == DeviceKind::Mouse)
+/// Whether to ask for the mat: a mouse is there, or something unknown on
+/// the pointer's lane, or nothing has been named yet.
+fn maybe_mouse(snapshot: &Snapshot) -> bool {
+    let mut devices = lines::devices(snapshot).map(|(_, d)| d).peekable();
+    devices.peek().is_none()
+        || devices.any(|d| match d.kind {
+            DeviceKind::Unknown => d.lane == Lane::Pointer,
+            kind => kind == DeviceKind::Mouse,
+        })
+}
+
+/// Tells the owner something: on stderr with `--json`, where stdout is for
+/// the document. Nobody reading it is no reason to stop.
+fn say(ctx: &mut Context<'_>, json: bool, text: &str) {
+    if json {
+        eprintln!("{text}");
+    } else {
+        let _ = writeln!(ctx.out, "{text}").and_then(|()| ctx.out.flush());
+    }
 }
 
 /// Prompts the owner through the phases while collecting the bridge's
-/// capture events. Returns the snapshot it started from and the events.
+/// capture events. If the bridge goes away, what came until then stays, with
+/// the reason.
 fn guided_capture(
     ctx: &mut Context<'_>,
-    socket: Option<&Path>,
-    seconds: u32,
+    client: &mut Client,
+    phases: &[&str],
+    (json, seconds): (bool, u32),
     stop: &AtomicBool,
-) -> Result<(Snapshot, Vec<Value>, Value), Failure> {
-    let mut client = bridge::connect(socket, &[FEATURE_CAPTURE])?;
-    let snapshot = client
-        .snapshot()
-        .map_err(|e| bridge::failed("snapshot", &e))?;
-    let phases: Vec<&str> = PHASES
-        .iter()
-        .filter(|(_, mouse_only)| !mouse_only || has_mouse(&snapshot))
-        .map(|(say, _)| *say)
-        .collect();
+) -> (Value, Option<String>) {
     let each = Duration::from_secs(u64::from(seconds)) / u32::try_from(phases.len()).unwrap_or(1);
-    let max_events = EventLimit::new(256).map_err(|e| Failure::new(e.to_string()))?;
-    let mut events = Vec::new();
+    let max_events = EventLimit::new(256).expect("in range");
+    let mut events: Vec<Value> = Vec::new();
     let mut after: Option<Sequence> = None;
     let mut gaps = 0;
-    for (n, say) in phases.iter().enumerate() {
+    let mut error = None;
+    'phases: for (n, step) in phases.iter().enumerate() {
         let (secs, steps) = (each.as_secs(), phases.len());
-        writeln!(ctx.out, "[{}/{steps}] {say} ({secs}s)", n + 1)?;
-        ctx.out.flush()?;
+        say(ctx, json, &format!("[{}/{steps}] {step} ({secs}s)", n + 1));
         let until = Instant::now() + each;
-        while !stop.load(Ordering::Relaxed) {
-            let left = until.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                break;
+        while Instant::now() < until {
+            if stop.load(Ordering::Relaxed) {
+                break 'phases;
             }
-            let slice = u32::try_from(left.min(Duration::from_secs(1)).as_millis()).unwrap_or(1000);
-            let timeout_ms =
-                WaitTimeoutMs::new(slice.max(1)).map_err(|e| Failure::new(e.to_string()))?;
-            let result = client
-                .capture(Capture {
-                    after,
-                    max_events,
-                    timeout_ms,
-                })
-                .map_err(|e| bridge::failed("capture", &e))?;
+            let left = until.saturating_duration_since(Instant::now());
+            let slice = u32::try_from(left.as_millis()).map_or(1000, |ms| ms.clamp(1, 1000));
+            let result = client.capture(Capture {
+                after,
+                max_events,
+                timeout_ms: WaitTimeoutMs::new(slice).expect("in range"),
+            });
+            let result = match result {
+                Ok(result) => result,
+                Err(e) => {
+                    error = Some(bridge::failed("capture", &e).message);
+                    break 'phases;
+                }
+            };
             gaps += usize::from(result.gap && after.is_some());
             events.extend(result.events.iter().map(|e| json!(e)));
             after = Some(result.next);
         }
-        if stop.load(Ordering::Relaxed) {
-            break;
-        }
     }
-    let meta = json!({"seconds": seconds, "events": events.len(), "gaps": gaps});
-    Ok((snapshot, events, meta))
+    let guide = json!({"seconds": seconds, "events": events.len(), "gaps": gaps, "error": error});
+    (json!({"guide": guide, "events": events}), error)
 }
 
 /// `journalctl` for the bridge and the keeper this boot, kept to the lines
-/// that matter. Says so when the journal cannot be read, rather than leaving
-/// it out.
+/// that matter. Both log when they start, so an empty answer means this
+/// login can't read the system's journal: journalctl calls that a success.
 fn journal(ctx: &Context<'_>) -> Value {
-    let line = "journalctl -b -o cat --no-pager -u hyperflux-next-bridge.service \
+    let line = "journalctl -b -q -o cat --no-pager -u hyperflux-next-bridge.service \
                 -u hyperflux-next-keeper.service";
-    let Some(out) = ctx.system.run_any(line, Duration::from_secs(5)) else {
-        return json!({"readable": false, "lines": []});
+    let out = ctx.system.run_any(line, Duration::from_secs(5));
+    let text = out
+        .filter(|o| o.success)
+        .map_or(String::new(), |o| o.stdout);
+    let matters = |line: &&str| {
+        let lower = line.to_ascii_lowercase();
+        JOURNAL_KEYWORDS.iter().any(|k| lower.contains(k))
     };
-    if !out.success {
-        return json!({"readable": false, "lines": []});
-    }
-    let kept: Vec<&str> = out
-        .stdout
-        .lines()
-        .filter(|l| {
-            let lower = l.to_ascii_lowercase();
-            JOURNAL_KEYWORDS.iter().any(|k| lower.contains(k))
-        })
-        .collect();
-    json!({"readable": true, "lines": kept})
+    let kept: Vec<&str> = text.lines().filter(matters).collect();
+    json!({"readable": !text.is_empty(), "lines": kept})
 }
 
 /// # Errors
@@ -161,59 +169,87 @@ pub fn run(
     output: Option<&Path>,
     stop: &AtomicBool,
 ) -> Result<i32, Failure> {
-    let now = SystemTime::now();
-    let (stamp, created) = utc(now);
+    let mut client = bridge::connect(socket, &[FEATURE_CAPTURE])?;
+    let first = client
+        .snapshot()
+        .map_err(|e| bridge::failed("snapshot", &e))?;
+    let (stamp, created) = utc(SystemTime::now());
     let default = || PathBuf::from(format!("hyperflux-next-report-{stamp}.json"));
     let path = output.map_or_else(default, Path::to_path_buf);
     // Reserve the name now, 0600, so a long capture can't be overwritten
     // meanwhile and the owner learns of a clash before doing the capture.
     let mut file = create_private(&path)?;
-    let write_error =
-        |e: std::io::Error| Failure::new(format!("writing {} failed: {e}", path.display()));
-    if !json_only {
-        writeln!(
-            ctx.out,
-            "Making a device report in {}. It takes about {seconds} seconds; \
-             do what each step asks. Ctrl-C stops early.",
-            path.display()
-        )?;
-        ctx.out.flush()?;
-    }
-
-    let (snapshot, capture_events, capture_meta) = guided_capture(ctx, socket, seconds, stop)?;
-    let devices = commands::devices_json(&snapshot);
-    let bench = gathered(ctx, |c| {
+    let intro = format!(
+        "Making a device report in {}. It takes about {seconds} seconds; \
+         do what each step asks. Ctrl-C stops early.",
+        path.display()
+    );
+    say(ctx, json_only, &intro);
+    let phases: Vec<&str> = PHASES
+        .iter()
+        .filter(|(_, mouse_only)| !mouse_only || maybe_mouse(&first))
+        .map(|(step, _)| *step)
+        .collect();
+    let mode = (json_only, seconds);
+    let (capture, cut) = guided_capture(ctx, &mut client, &phases, mode, stop);
+    let mut left_out: Vec<String> = cut
+        .map(|why| format!("part of the capture ({why})"))
+        .into_iter()
+        .collect();
+    say(
+        ctx,
+        json_only,
+        "Keep the device awake for a few more seconds.",
+    );
+    let bench = section(ctx, &mut left_out, "bench", |c| {
         crate::bench::run(c, socket, true, &bench_defaults())
-    })?;
+    });
+    let probe = section(ctx, &mut left_out, "probe receiver", |c| {
+        probe::run(c, socket, true)
+    });
     let (facts, assessment) = commands::assess(ctx, socket);
+    let devices = commands::devices_json(facts.snapshot().unwrap_or(&first));
     let doctor = bundle::shared_doctor(ctx.system, &facts, assessment);
-    let probe = gathered(ctx, |c| probe::run(c, socket, true))?;
+    let journal = journal(ctx);
+    if journal["readable"] == false {
+        left_out.push("the services' log (this login can't read the system journal)".into());
+    }
 
     let mut report = json!({
         "report": "hyperflux-next-report",
         "version": hfx_proto::PRODUCT_VERSION,
         "created": created,
-        "host": {
-            "kernel": ctx.system.read("/proc/sys/kernel/osrelease").map(|s| s.trim().to_owned()),
-        },
+        "host": {"kernel": ctx.system.read("/proc/sys/kernel/osrelease")},
         "devices": devices,
-        "capture": {"guide": capture_meta, "events": capture_events},
+        "capture": capture,
         "bench": bench,
         "doctor": doctor,
         "probe_receiver": probe,
-        "journal": journal(ctx),
+        "journal": journal,
     });
     bundle::mask(&mut report, &mut Vec::new());
+    bundle::hide_socket(&mut report, socket);
 
-    let bytes = serde_json::to_vec_pretty(&report)
-        .map_err(|e| Failure::new(format!("report failed: {e}")))?;
-    file.write_all(&bytes)
-        .and_then(|()| file.sync_all())
-        .map_err(write_error)?;
-    if json_only {
-        crate::print_json(ctx.out, &json!({"output": path}))?;
-    } else {
-        writeln!(ctx.out, "Report written: {}", path.display())?;
+    let bytes = serde_json::to_vec_pretty(&report).expect("a JSON value serializes");
+    if let Err(e) = file.write_all(&bytes).and_then(|()| file.sync_all()) {
+        // Half a report helps nobody, and its name would be taken.
+        let _ = std::fs::remove_file(&path);
+        return Err(Failure::new(format!(
+            "writing {} failed: {e}",
+            path.display()
+        )));
     }
+    if json_only {
+        let done = json!({"output": path, "left_out": left_out});
+        crate::print_json(ctx.out, &done)?;
+        return Ok(EXIT_OK);
+    }
+    for what in &left_out {
+        writeln!(ctx.out, "Not in the report: {what}.")?;
+    }
+    if !left_out.is_empty() {
+        writeln!(ctx.out, "The rest is there, and it's still worth sending.")?;
+    }
+    writeln!(ctx.out, "Report written: {}", path.display())?;
     Ok(EXIT_OK)
 }

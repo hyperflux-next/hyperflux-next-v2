@@ -18,7 +18,7 @@ use hfx_proto::ids::{
     BenchIterations, FirstGetDelayUs, GetIntervalUs, LeaseDurationMs, LeaseId, RouteToken,
 };
 use hfx_proto::messages::{BenchOutcome, BenchQuery, BenchResult, BenchSample, LeaseOutcome};
-use hfx_proto::messages::{DeviceInfo, Presence, Route, RouteList, Snapshot};
+use hfx_proto::messages::{DeviceInfo, Presence, Route, RouteAccess, RouteList, Snapshot};
 use hfx_proto::negotiation::{FEATURE_BENCH, FEATURE_BENCH_INTERVAL, FEATURE_NATIVE_ROUTES};
 use hfx_proto::report;
 use serde::Serialize;
@@ -291,6 +291,9 @@ fn targets<'a>(
         let name = lines::name(device);
         match (device.presence, &route.route_token) {
             (Presence::Online, Some(token)) => found.push(Target { route, token, name }),
+            (_, None) if route.access != RouteAccess::Qualified => {
+                skipped.push(Skipped::new(route, &name, "not supported yet"));
+            }
             (Presence::Online, None) => {
                 skipped.push(Skipped::new(route, &name, "can't be controlled right now"));
             }
@@ -298,7 +301,10 @@ fn targets<'a>(
         }
     }
     if found.is_empty() {
-        let why = "no device can be measured right now; hyperfluxctl devices shows why";
+        let mut why = String::from("no device can be measured right now");
+        for skip in &skipped {
+            why += &format!("; {}: {}", skip.name, skip.why);
+        }
         return Err(Failure::new(why));
     }
     Ok((found, skipped))
