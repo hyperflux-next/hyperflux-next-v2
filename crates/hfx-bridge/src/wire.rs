@@ -566,9 +566,10 @@ const AVAILABILITY: [messages::Slot; 2] = [messages::Slot::NotConnected, message
 /// The paired slots in the receiver's answer to 00:bf, per lane: a count
 /// from 1 to 4, then per slot an availability byte (1 connected through
 /// the receiver now, 0 not) and the big-endian product id, which the slot
-/// keeps while the device is off or on its cable. Each id has to be empty
-/// (0x0000, 0xffff) or a catalog product, whose kind gives the lane. None
-/// unless it all fits and no lane gets two.
+/// keeps while the device is off or on its cable. A catalog product's kind
+/// gives the lane, and a product the catalog lacks takes the lane that
+/// leaves: the receiver pairs one mouse and one keyboard. None unless it
+/// all fits, no lane gets two and at least one product is known.
 #[must_use]
 pub fn slots(reply: &Report) -> Option<[Option<Slot>; 2]> {
     let size = usize::from(reply[report::DATA_SIZE]);
@@ -578,18 +579,25 @@ pub fn slots(reply: &Report) -> Option<[Option<Slot>; 2]> {
     if !ok || rest.len() < 3 * usize::from(count) {
         return None;
     }
-    let mut lanes = [None, None];
+    let (mut lanes, mut unlisted) = ([None, None], None);
     for entry in rest.chunks_exact(3).take(usize::from(count)) {
         let state = *AVAILABILITY.get(usize::from(entry[0]))?;
         let product_id = u16::from_be_bytes([entry[1], entry[2]]);
         if matches!(product_id, 0x0000 | 0xffff) {
             continue;
         }
-        let lane = devices::device(product_id)?.kind.lane();
-        let slot = &mut lanes[crate::state::lane_index(lane)];
+        let slot = match devices::device(product_id) {
+            Some(d) => &mut lanes[crate::state::lane_index(d.kind.lane())],
+            None => &mut unlisted,
+        };
         if slot.replace(Slot { product_id, state }).is_some() {
             return None;
         }
+    }
+    match (&mut lanes, unlisted) {
+        ([Some(_), free @ None] | [free @ None, Some(_)], Some(_)) => *free = unlisted,
+        (_, Some(_)) => return None,
+        (_, None) => {}
     }
     Some(lanes)
 }
@@ -959,11 +967,17 @@ mod tests {
         let swapped = answer(0x3f, &[3, 1, 0x02, 0x90, 0, 0xff, 0xff, 1, 0x00, 0xab]);
         let lanes = [slot(0x00ab, true), slot(0x0290, true)];
         assert_eq!(slots(&swapped), Some(lanes));
+        // A product the catalog lacks takes the lane its neighbour leaves.
+        let unlisted = answer(0x08, &[2, 1, 0x02, 0x96, 0, 0x12, 0x34]);
+        let lanes = [slot(0x1234, false), slot(0x0296, true)];
+        assert_eq!(slots(&unlisted), Some(lanes));
         for bad in [
             &[0][..],
             &[5, 1, 0x00, 0xcd],
             &[2, 2, 0x00, 0xcd, 1, 0x02, 0x96],
             &[1, 1, 0x12, 0x34],
+            &[2, 1, 0x12, 0x34, 1, 0x12, 0x35],
+            &[3, 1, 0x12, 0x34, 1, 0x00, 0xcd, 1, 0x02, 0x96],
             &[2, 1, 0x00, 0xcd, 1, 0x00, 0xab],
         ] {
             assert_eq!(slots(&answer(0x08, bad)), None, "{bad:02x?}");

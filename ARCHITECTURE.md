@@ -745,9 +745,10 @@ The bridge's own lease holders are named `OpenRazer` (virtual devices) and
 
 ### Devices and presence
 
-A lane's identity comes from the receiver's paired slots. When those are
-silent, it comes from the pairing inventory. A passive identity report also
-works. A different product id on a lane replaces the device: the old one's
+A lane's identity comes from the receiver's paired slots. A product the
+catalog lacks goes on the lane its neighbour's kind leaves free. When the
+slots are silent, the identity comes from the pairing inventory. A passive
+identity report also works. A different product id on a lane replaces the device: the old one's
 route, lease, battery and virtual devices go, and the new one starts fresh.
 
 A status report on a lane without an identity gets a stand-in device, with
