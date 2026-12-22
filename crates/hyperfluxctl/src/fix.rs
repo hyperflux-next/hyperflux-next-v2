@@ -110,6 +110,11 @@ pub fn fixes(system: &System, findings: &[Finding]) -> Vec<Fix> {
             ErrorCode::InertDriverRecords => finding
                 .detail("paths")
                 .map(|paths| make(code, true, &format!("rm -r {paths}"), None)),
+            ErrorCode::BridgeOutdated => {
+                let units = format!("{} {}", paths::BRIDGE_UNIT, paths::KEEPER_UNIT);
+                let line = format!("systemctl restart {units}");
+                Some(make(code, true, &line, None))
+            }
             ErrorCode::OpenRazerGroupMissing => {
                 Some(make(code, true, "systemd-sysusers openrazer.conf", None))
             }
@@ -124,7 +129,7 @@ pub fn fixes(system: &System, findings: &[Finding]) -> Vec<Fix> {
                     "systemctl --user enable --now openrazer-daemon.service",
                     None,
                 )),
-                Some("devices missing") => Some(make(
+                Some("devices missing" | "daemon silent") => Some(make(
                     code,
                     false,
                     "systemctl --user restart openrazer-daemon.service",

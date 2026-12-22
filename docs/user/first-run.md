@@ -31,6 +31,7 @@ Below those, each paired device gets a line with its presence (`online`,
 A device marked `(not yet tested through the receiver)` is one of the
 checked devices ([hardware](hardware.md) explains the term). If you have
 one, please send a short [device report](hardware.md#reporting-a-device).
+One marked `(not supported yet)` works, but apps can't control it.
 
 The last line, `Next`, tells you what to do, if anything.
 

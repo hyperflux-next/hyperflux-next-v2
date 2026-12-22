@@ -58,7 +58,7 @@ pub fn status(ctx: &mut Context<'_>, socket: Option<&Path>, json: bool) -> Resul
         let findings: Vec<_> = assessment.findings.iter().map(|f| f.code.id()).collect();
         let value = json!({
             "driver": driver, "driver_text": driver_text, "bridge": bridge, "keeper": keeper,
-            "receivers": assessment.receivers, "devices": devices,
+            "state": assessment.state(), "receivers": assessment.receivers, "devices": devices,
             "findings": findings, "next": assessment.next(),
         });
         print_json(ctx.out, &value)?;

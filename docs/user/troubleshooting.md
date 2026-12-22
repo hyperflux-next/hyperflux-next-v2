@@ -48,8 +48,11 @@ and `hyperfluxctl status` ends with:
 Next: no action required (1 warning: run hyperfluxctl doctor)
 ```
 
-Doctor exits with status 2 when it finds anything (warnings included) and
-with 0 when it finds nothing.
+With no receiver plugged in, the first line is
+`HyperFlux Next V2 is waiting for a receiver.` ([HFX-211](#hfx-211)).
+
+Doctor exits with status 2 when it finds anything (warnings and a missing
+receiver included) and with 0 when it finds nothing.
 
 `hyperfluxctl doctor --explain` lists every finding, not just the first.
 `hyperfluxctl doctor --fix` offers to run the fixes it knows. It shows
@@ -128,13 +131,13 @@ The rules it applies are in `man hyperfluxctl`.
 ## Asking for help
 
 1. Keep what `hyperfluxctl doctor` prints.
-2. Run `hyperfluxctl support-bundle --preview`. It prints what a bundle
-   would contain and writes nothing.
+2. Run `hyperfluxctl support-bundle --preview`. It prints the support
+   bundle and writes no file, so you can read it first.
 3. Open a [bug report](https://github.com/hyperflux-next/hyperflux-next-v2/issues/new?template=bug_report.yml)
    and paste both. [SUPPORT.md](../../SUPPORT.md) lists other places to ask.
 
-`hyperfluxctl support-bundle --output FILE` writes the bundle itself. You
-are the only one who can read the file, and an existing file is never
+`hyperfluxctl support-bundle --output FILE` writes the same to a file. You
+are the only one who can read it, and an existing file is never
 overwritten. A bundle holds:
 
 - the version of HyperFlux Next V2, the kernel and the distribution
@@ -265,10 +268,10 @@ or reboot.
 
 ### HFX-203
 
-The receiver works, but none of its paired devices is online. Move the
-device or click a button. If it is still missing after 30 seconds, switch
-it off and on. Devices paired with another receiver don't count, and
-neither do devices on a cable.
+The receiver works, but no paired device that HyperFlux Next V2 supports
+is online. Move the device or click a button. Switch it off and on if it is
+still missing after 30 seconds. Devices paired with another receiver don't
+count, and neither do devices on a cable.
 
 ### HFX-204
 
@@ -403,6 +406,54 @@ journalctl -b -u "hyperflux-next-client@$(id -u).service"
 Keep that output, with a [support bundle](#asking-for-help), for a bug
 report.
 
+### HFX-211
+
+There is no HyperFlux V2 receiver among the computer's USB devices. Plug it
+in, and the bridge finds it within seconds. Nothing else needs doing if
+you unplugged it on purpose.
+
+When it is plugged in and Doctor still says this, look for it yourself:
+
+```sh
+lsusb -d 1532:00cf
+```
+
+No output means the computer can't see it. Try another USB port and
+another cable, without a hub in between. Other Razer receivers and mats have
+other ids, and HyperFlux Next V2 does not support them.
+
+### HFX-212
+
+The receiver answers, but its list of paired devices is empty. Pair your
+keyboard or mouse with it the way Razer describes. If you have done that
+already, move or click the device and run Doctor again. A device that is
+paired with another receiver, or runs on its own dongle, is not listed.
+
+### HFX-213
+
+None of the devices on the receiver is supported yet. They type, point and
+click as always, but no app can change their lighting or settings through
+the receiver. `hyperfluxctl status` marks them `(not supported yet)`, and the
+[hardware list](hardware.md) has the devices that work. When one of them is
+supported and another is not, Doctor just mentions the other one.
+
+You can help get yours supported. Run `hyperfluxctl report`, do what it
+asks for about three minutes, and attach the file to a
+[device report](https://github.com/hyperflux-next/hyperflux-next-v2/discussions/new?category=device-reports).
+The command ends with `Not in the report: bench`, because there is nothing
+to measure on such a device yet. The rest is what counts.
+
+### HFX-214
+
+An update brought a new bridge, but the old one is still running. Updates
+never restart it. Restart it and the keeper when it suits you, or reboot:
+
+```sh
+sudo systemctl restart hyperflux-next-bridge.service hyperflux-next-keeper.service
+```
+
+`hyperfluxctl doctor --fix` offers to run that.
+
 ### HFX-303
 
 A receiver driver from 2.x or a pre-release is still around, and it can
@@ -423,7 +474,9 @@ sudo zypper remove hyperflux-next-dkms   # openSUSE
 ```
 
 To remove a DKMS registration, run `sudo dkms remove NAME/VERSION --all`.
-When nothing but the loaded copy is left, a reboot is enough.
+DKMS refuses that when the driver's source is gone. Doctor then prints the
+files to delete by hand, and `--fix` leaves them to you. When nothing but
+the loaded copy is left, a reboot is enough.
 
 ### HFX-304
 
@@ -460,9 +513,15 @@ sudo rm -r /var/lib/dkms/hid-hyperflux-next
 ### HFX-401
 
 One of `razerkbd`, `razermouse`, `razerkraken` or `razeraccessory` is
-missing, or the kernel still has an older copy loaded. Reboot first. If
-Doctor still reports it afterwards, reinstall
+missing or not loaded, or the kernel still has an older copy loaded. That is
+normal right after installing or updating Full. Reboot first. If Doctor
+still reports it afterwards, reinstall
 `hyperflux-next-v2-openrazer-driver-dkms` (see [HFX-402](#hfx-402)).
+
+A setting can also keep a driver from loading, such as a
+`blacklist razermouse` line in `/etc/modprobe.d` or `modprobe.blacklist=` on
+the kernel command line. Doctor names the place. Take the driver out of it,
+then reboot.
 
 When Doctor names another kernel, the driver was built for it, not for the
 kernel running now. If that kernel is installed, reboot into it. If only
@@ -504,6 +563,7 @@ which of these it found:
 - `openrazer-daemon` is not running
 - the daemon runs but has not listed every device the bridge created for
   it, or a device on its cable, which it should have as the wired device
+- the daemon runs but doesn't answer when Doctor asks for its devices
 - Doctor couldn't ask your session bus at all (over SSH, for example)
 
 A device that is asleep or out of range is not part of this check.
@@ -519,7 +579,8 @@ sudo gpasswd -a "$USER" openrazer   # Arch
 sudo gpasswd -a "$USER" plugdev     # Ubuntu, Debian, Fedora, openSUSE
 ```
 
-The daemon not running, or not listing a device: start it, or restart it.
+The daemon not running, not answering or not listing a device: start it, or
+restart it.
 openrazer-daemon 3.12.4 and 3.12.5 stop taking new devices for good once a
 device they were adding disappears within two seconds, which a quick replug
 can do.

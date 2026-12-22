@@ -9,7 +9,7 @@ use common::{
     BUSCTL, FakeRunner, HAS_OWNER, MockBridge, OPENRAZER_GID, SERVICE, Script, ScriptedPrompt, Tree,
 };
 use hfx_proto::client::PeerCheck;
-use hfx_proto::messages::Inventory;
+use hfx_proto::messages::{DeviceInfo, Inventory, Presence};
 use hyperfluxctl::bridge::{Candidate, Reach, reach};
 use hyperfluxctl::system::System;
 
@@ -58,6 +58,15 @@ impl Machine {
         common::run_with(
             &common::system(&self.tree, &self.runner, &self.groups),
             prompt,
+            &line,
+        )
+    }
+
+    fn status(&self, extra: &[&str]) -> common::Run {
+        let socket = self.bridge.socket_arg();
+        let line = [&["status", "--socket", &socket][..], extra].concat();
+        common::run(
+            &common::system(&self.tree, &self.runner, &self.groups),
             &line,
         )
     }
@@ -143,62 +152,41 @@ fn old_2x_driver() {
     assert!(machine.codes().is_empty());
 }
 
-/// Doctor's HFX-303 finding and the fix it offers for the 2.x package.
-fn old_package(machine: &Machine) -> (String, String) {
-    let json = machine.doctor(&["--json"]).json();
-    let code = json["findings"][0]["code"].as_str().unwrap_or("none");
-    let fix = json["fixes"][0]["command"].as_str().unwrap_or("none");
-    (code.to_owned(), fix.to_owned())
-}
-
-fn nothing() -> (String, String) {
-    ("none".into(), "none".into())
-}
-
+/// pacman answers for a package that provides the name, as
+/// hyperflux-next-v2-linux does, and dpkg for one that is gone.
 #[test]
-fn pacman_provider() {
+fn old_package_by_manager() {
     let machine = Machine::core();
-    let query = "pacman -Q hyperflux-next-dkms";
-    // What pacman prints with hyperflux-next-v2-linux installed.
-    machine
-        .runner
-        .answer(query, "hyperflux-next-v2-linux 1.0.0-1");
-    assert_eq!(old_package(&machine), nothing());
-    machine.runner.answer(query, "hyperflux-next-dkms 2.2.0-1");
-    let fix = "sudo pacman -R hyperflux-next-dkms";
-    assert_eq!(old_package(&machine), ("HFX-303".into(), fix.into()));
-}
-
-#[test]
-fn dpkg_provided_name() {
-    let machine = Machine::core();
-    let query = "dpkg-query -W -f=${Package}:${Status} hyperflux-next-dkms";
-    // Provided by hyperflux-next-v2-linux, and the 2.x package removed
-    // with its configuration kept.
-    for status in ["unknown ok not-installed", "deinstall ok config-files"] {
-        machine
-            .runner
-            .answer(query, &format!("hyperflux-next-dkms:{status}"));
-        assert_eq!(old_package(&machine), nothing(), "{status}");
+    let old = "hyperflux-next-dkms";
+    let pacman = "pacman -Q";
+    let dpkg = "dpkg-query -W -f=${Package}:${Status}";
+    let rpm = "rpm -q --qf %{NAME}";
+    for (query, answer, fix) in [
+        (pacman, "hyperflux-next-v2-linux 1.0.0-1", None),
+        (pacman, "OLD 2.2.0-1", Some("sudo pacman -R OLD")),
+        (dpkg, "OLD:unknown ok not-installed", None),
+        (dpkg, "OLD:deinstall ok config-files", None),
+        (
+            dpkg,
+            "OLD:install ok installed",
+            Some("sudo apt remove OLD"),
+        ),
+        (rpm, "package OLD is not installed", None),
+        (rpm, "OLD", Some("sudo rpm -e OLD")),
+    ] {
+        let query = format!("{query} {old}");
+        machine.runner.answer(&query, &answer.replace("OLD", old));
+        let json = machine.doctor(&["--json"]).json();
+        machine.runner.forget(&query);
+        let found = ["findings", "fixes"].map(|list| json[list][0].clone());
+        assert_eq!(
+            found[0]["code"].as_str(),
+            fix.map(|_| "HFX-303"),
+            "{answer}"
+        );
+        let fix = fix.map(|f| f.replace("OLD", old));
+        assert_eq!(found[1]["command"].as_str(), fix.as_deref(), "{answer}");
     }
-    machine
-        .runner
-        .answer(query, "hyperflux-next-dkms:install ok installed");
-    let fix = "sudo apt remove hyperflux-next-dkms";
-    assert_eq!(old_package(&machine), ("HFX-303".into(), fix.into()));
-}
-
-#[test]
-fn rpm_installed_names() {
-    let machine = Machine::core();
-    let query = "rpm -q --qf %{NAME} hyperflux-next-dkms";
-    // rpm -q doesn't look at what hyperflux-next-v2-linux provides.
-    let missing = "package hyperflux-next-dkms is not installed";
-    machine.runner.answer_status(query, false, missing);
-    assert_eq!(old_package(&machine), nothing());
-    machine.runner.answer(query, "hyperflux-next-dkms");
-    let fix = "sudo rpm -e hyperflux-next-dkms";
-    assert_eq!(old_package(&machine), ("HFX-303".into(), fix.into()));
 }
 
 /// What the test machine had: a July build of the 2.x module for
@@ -289,9 +277,50 @@ fn loadable_dkms_records() {
         .file("/boot/vmlinuz-6.18.37-1-lts", "");
     let json = machine.doctor(&["--json"]).json();
     assert_eq!(json["findings"][0]["code"], "HFX-303");
+    // `dkms remove` refuses a registration without its source.
+    assert!(json["fixes"].as_array().unwrap().is_empty());
+    let module = "/usr/lib/modules/6.18.37-1-lts/updates/dkms/hid-hyperflux-next.ko.zst";
+    machine.tree.file(module, "");
+    let advice = format!(
+        "Run: sudo rm -r /var/lib/dkms/hid-hyperflux-next/0.0.0-dev.1 {module} and then: \
+         sudo depmod -a. Reboot afterwards."
+    );
+    assert_eq!(machine.findings()[0]["action"], advice);
+}
+
+#[test]
+fn no_receiver() {
+    let mut snapshot = common::snapshot();
+    snapshot.receivers.clear();
+    let mut machine = Machine::with_bridge(Script {
+        snapshots: vec![snapshot],
+        ..Script::default()
+    });
+    machine.tree.remove("/sys/bus/usb/devices/1-3");
+    let result = machine.doctor(&[]);
+    assert_eq!(result.ok(), 2);
+    let start = "HyperFlux Next V2 is waiting for a receiver.\n\
+                 Driver no receiver, bridge running, 0 receivers.\n\
+                 [HFX-211] No HyperFlux V2 receiver is plugged in.\n";
+    assert!(result.out.starts_with(start), "{}", result.out);
+    assert!(!result.out.contains("No action required"), "{}", result.out);
+    let json = machine.doctor(&["--json"]).json();
+    let status = machine.status(&["--json"]).json();
+    for key in ["state", "next", "receivers"] {
+        assert_eq!(json[key], status[key]);
+    }
+    assert_eq!(status["state"], "no-receiver");
+    let next = "\nNext: Plug the receiver in. ";
+    assert!(machine.status(&[]).out.contains(next));
+    // What is broken goes first, and warnings after it.
+    machine.groups.push(rustix::process::getegid().as_raw());
+    machine
+        .runner
+        .answer(common::KEEPER, "ActiveState=failed\nStatusText=");
+    assert_eq!(machine.codes(), ["HFX-208", "HFX-211", "HFX-410"]);
     assert_eq!(
-        json["fixes"][0]["command"],
-        "sudo dkms remove hid-hyperflux-next/0.0.0-dev.1 --all"
+        machine.status(&["--json"]).json()["state"],
+        "needs-attention"
     );
 }
 
@@ -312,18 +341,9 @@ fn receiver_without_hidraw() {
     // The bridge doesn't matter while it can't open the receiver.
     machine.runner.answer(SERVICE, "failed");
     assert_eq!(machine.codes(), ["HFX-303", "HFX-202"]);
-    let system = common::system(&machine.tree, &machine.runner, &[]);
-    let status = common::run(
-        &system,
-        &["status", "--socket", &machine.bridge.socket_arg()],
-    );
-    assert!(
-        status
-            .out
-            .starts_with("Driver: owned by hid-hyperflux-next\n"),
-        "{}",
-        status.out
-    );
+    let status = machine.status(&[]).out;
+    let driver = "Driver: owned by hid-hyperflux-next\n";
+    assert!(status.starts_with(driver), "{status}");
 }
 
 #[test]
@@ -442,12 +462,7 @@ fn missing_battery_entry() {
         machine.doctor(&["--json"]).json()["state"],
         "ready-with-warnings"
     );
-    let socket = machine.bridge.socket_arg();
-    let status = common::run_with(
-        &common::system(&machine.tree, &machine.runner, &machine.groups),
-        &mut ScriptedPrompt::new(false, &[]),
-        &["status", "--socket", &socket],
-    );
+    let status = machine.status(&[]);
     assert_eq!(status.ok(), 0);
     assert!(
         status
@@ -484,17 +499,23 @@ fn battery_entry_without_level() {
         finding["details"]["problem"],
         "its power supply entry has no level to read"
     );
+    // Another entry of the same name with a level is enough.
+    let other = "/sys/class/power_supply/hid-hfx2-battery";
+    let name = finding["details"]["device"].as_str().unwrap();
+    machine.tree.file(&format!("{other}/model_name"), name);
+    machine.tree.file(&format!("{other}/capacity"), "64\n");
+    assert!(machine.codes().is_empty());
 }
 
 /// Gives `path` an ACL like the one logind applies for a uaccess tag:
-/// owner, uid 1000 read-write, group, mask and other. False when the
+/// owner, uid 1000 read-write, `group`, mask and other. False when the
 /// temporary directory's file system has no ACLs.
-fn uaccess_acl(machine: &Machine, path: &str) -> bool {
+fn uaccess_acl(machine: &Machine, path: &str, group: u16) -> bool {
     let mut acl = 2_u32.to_le_bytes().to_vec();
     for (tag, perm, id) in [
         (1_u16, 6_u16, u32::MAX),
         (2, 6, 1000),
-        (4, 6, u32::MAX),
+        (4, group, u32::MAX),
         (0x10, 6, u32::MAX),
         (0x20, 0, u32::MAX),
     ] {
@@ -513,7 +534,7 @@ fn uaccess_acl(machine: &Machine, path: &str) -> bool {
 #[test]
 fn uhid_acl_for_a_user() {
     let machine = Machine::with_full();
-    if !uaccess_acl(&machine, "/dev/uhid") {
+    if !uaccess_acl(&machine, "/dev/uhid", 6) {
         return;
     }
     let json = machine.doctor(&["--json"]).json();
@@ -562,9 +583,16 @@ fn lamparray_group_or_mode() {
 #[test]
 fn lamparray_open_by_acl() {
     let machine = Machine::core();
-    if !uaccess_acl(&machine, "/dev/hidraw3") {
+    // A rule for all of the receiver's nodes reaches the bridge's too. The
+    // mode then reads 0660, though the group still only reads.
+    let nodes = [("0", 4), ("1", 4), ("3", 0)].map(|(n, group)| (format!("/dev/hidraw{n}"), group));
+    if !nodes
+        .iter()
+        .all(|(node, group)| uaccess_acl(&machine, node, *group))
+    {
         return;
     }
+    assert_eq!(machine.codes(), ["HFX-410"]);
     let result = machine.doctor(&[]);
     let warning = "\nWarning: [HFX-410] Programs you run can open the receiver's lighting \
                    interfaces, so OpenRGB's LampArray driver would show your devices twice.\n\
@@ -602,11 +630,108 @@ fn secure_boot_unsigned_module() {
     machine
         .runner
         .answer(test_key, "/var/lib/dkms/mok.pub is already enrolled");
+    assert_eq!(machine.codes(), ["HFX-401"]);
+}
+
+#[test]
+fn driver_not_loaded() {
+    let machine = Machine::with_full();
+    // Nothing on the receiver uses this one.
+    machine.tree.remove("/sys/module/razerkraken");
     assert!(machine.codes().is_empty());
-    // With Secure Boot off an unloaded module is fine too.
-    machine.tree.file(EFIVAR, [6, 0, 0, 0, 0]);
-    machine.runner.answer("modinfo -F signer razerkbd", "");
-    assert!(machine.codes().is_empty());
+    machine.tree.remove("/sys/module/razermouse");
+    let advice = |m: &Machine| {
+        let f = &m.findings()[0];
+        assert_eq!(
+            (&f["code"], &f["details"]["module"]),
+            (&"HFX-401".into(), &"razermouse".into())
+        );
+        ["cause", "action"].map(|key| f[key].as_str().unwrap().to_owned())
+    };
+    let [cause, action] = advice(&machine);
+    assert_eq!(cause, "razermouse is installed, but not loaded.");
+    assert!(action.starts_with("Reboot. "), "{action}");
+    let keeps = |place: &str| {
+        [
+            format!("razermouse is installed, but {place} keeps it from loading."),
+            format!("Take razermouse out of {place}, then reboot."),
+        ]
+    };
+    let boot = "quiet modprobe.blacklist=nouveau,razermouse";
+    machine.tree.file("/proc/cmdline", boot);
+    assert_eq!(advice(&machine), keeps("the kernel command line"));
+    let file = "/etc/modprobe.d/razer.conf";
+    machine
+        .tree
+        .file(file, "# blacklist razerkbd\nblacklist razermouse\n");
+    assert_eq!(advice(&machine), keeps(file));
+    assert_eq!(machine.doctor(&["--json"]).json()["full"]["ready"], false);
+}
+
+/// The fixture's devices as `edit` leaves them.
+fn paired(edit: impl Fn(&mut Vec<DeviceInfo>)) -> Machine {
+    let mut snapshot = common::snapshot();
+    edit(&mut snapshot.receivers[0].devices);
+    Machine::with_bridge(Script {
+        snapshots: vec![snapshot],
+        ..Script::default()
+    })
+}
+
+#[test]
+fn nothing_paired() {
+    let machine = paired(Vec::clear);
+    let finding = &machine.findings()[0];
+    assert_eq!(finding["code"], "HFX-212");
+    let action = finding["action"].as_str().unwrap();
+    assert!(action.starts_with("Pair a keyboard or mouse"), "{action}");
+}
+
+#[test]
+fn unsupported_devices() {
+    let note = "Razer Basilisk V4 Pro isn't supported yet; it works, but apps can't control it.\n";
+    // Next to a device that works it's worth a line, no more.
+    let machine = paired(|devices| common::listed_mouse(&mut devices[0]));
+    let result = machine.doctor(&[]);
+    assert_eq!(result.ok(), 0, "{}", result.out);
+    assert!(result.out.contains(note), "{}", result.out);
+    let line = "\nRazer Basilisk V4 Pro (not supported yet): online, battery not reported yet\n";
+    assert!(machine.status(&[]).out.contains(line));
+    // The other one is supported, and hasn't been heard from.
+    let machine = paired(|devices| {
+        common::listed_mouse(&mut devices[0]);
+        (devices[1].presence, devices[1].controllable) = (Presence::Waiting, false);
+    });
+    assert_eq!(machine.codes(), ["HFX-203"]);
+    assert!(machine.doctor(&[]).out.contains(note));
+    let machine = paired(|devices| {
+        common::listed_mouse(&mut devices[0]);
+        devices.truncate(1);
+    });
+    let result = machine.doctor(&[]);
+    let warning = "\nWarning: [HFX-213] HyperFlux Next V2 can't control what's paired with the \
+                   receiver yet.\nWhy: It has no commands for Razer Basilisk V4 Pro, so apps ";
+    assert!(result.out.contains(warning), "{}", result.out);
+    assert!(!result.out.contains(note), "{}", result.out);
+}
+
+#[test]
+fn bridge_from_before_the_update() {
+    let running = |bridge_version| {
+        Machine::with_bridge(Script {
+            bridge_version,
+            ..Script::default()
+        })
+    };
+    let json = running("1.0.7").doctor(&["--json"]).json();
+    assert_eq!(json["findings"][0]["code"], "HFX-214");
+    assert_eq!(json["findings"][0]["details"]["running"], "1.0.7");
+    assert_eq!(
+        json["fixes"][0]["command"],
+        "sudo systemctl restart hyperflux-next-bridge.service hyperflux-next-keeper.service"
+    );
+    assert!(running("99.0.0").codes().is_empty());
+    assert!(running("dev").codes().is_empty());
 }
 
 #[test]
@@ -648,6 +773,39 @@ fn login_without_socket_access() {
         // root ignores file modes. The system socket is open to it.
         Reach::Down(why) => assert_eq!(rustix::process::geteuid().as_raw(), 0, "{why}"),
     }
+}
+
+#[test]
+fn silent_bridge() {
+    let dir = tempfile::tempdir().unwrap();
+    let [user, system] = ["user.sock", "bridge.sock"].map(|name| dir.path().join(name));
+    let listen = |path| std::os::unix::net::UnixListener::bind(path).unwrap();
+    let (proxy, _bridge) = (listen(&user), listen(&system));
+    let closed = std::os::unix::fs::PermissionsExt::from_mode(0o000);
+    std::fs::set_permissions(&system, closed).unwrap();
+    // The proxy takes the connection and closes it: no bridge to pass it to.
+    std::thread::spawn(move || proxy.incoming().for_each(drop));
+    let candidate = |path, per_user| Candidate {
+        path,
+        peer: PeerCheck::Any,
+        per_user,
+    };
+    match reach(&[candidate(user, true), candidate(system, false)], &[]) {
+        Reach::Down(why) => assert!(why.contains("user.sock: "), "{why}"),
+        _ => panic!("reached a bridge that isn't there"),
+    }
+    let machine = Machine::core();
+    let missing = machine.tree.path("/run/x.sock").display().to_string();
+    let system = common::system(&machine.tree, &machine.runner, &[]);
+    let run = |line: &str| common::run(&system, &[line, "--socket", &missing]).out;
+    let status = run("status");
+    let line = "\nBridge: running, but not answering\n";
+    assert!(status.contains(line), "{status}");
+    let why = "[HFX-210] The HyperFlux Next V2 service is running but doesn't answer.\n\
+               Why: hyperflux-next-bridge.service is active, but Doctor got no answer from it: ";
+    assert!(run("doctor").contains(why));
+    machine.runner.answer(SERVICE, "inactive");
+    assert!(run("doctor").contains("[HFX-201]"));
 }
 
 #[test]
@@ -813,10 +971,17 @@ fn openrazer_access() {
         (Some("HFX-404"), Some("1532:00cd"))
     );
     // A daemon that runs but lists nothing new needs a restart, not the group.
+    let restart = "Restart it: systemctl --user restart openrazer-daemon.service";
+    assert_eq!(finding["details"]["remedy"], restart);
+    // So does one that doesn't answer.
+    machine.runner.forget(&devices);
+    let json = machine.doctor(&["--json"]).json();
+    let details = &json["findings"][0]["details"];
     assert_eq!(
-        finding["details"]["remedy"],
-        "Restart it: systemctl --user restart openrazer-daemon.service"
+        (&details["access"], &details["remedy"]),
+        (&"daemon silent".into(), &restart.into())
     );
+    assert_eq!(json["fixes"][0]["command"], restart["Restart it: ".len()..]);
 }
 
 #[test]

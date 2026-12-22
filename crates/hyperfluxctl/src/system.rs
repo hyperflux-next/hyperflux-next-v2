@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 /// Probes should answer quickly. A hung `busctl` mustn't hang Doctor.
 pub const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
-const MAX_BYTES: u64 = 64 * 1024;
+const MAX_BYTES: usize = 64 * 1024;
 const SBIN: [&str; 2] = ["/usr/sbin", "/sbin"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,11 +52,11 @@ impl Runner for RealRunner {
             .stdout(Stdio::piped())
             .spawn()
             .ok()?;
-        let stdout = child.stdout.take()?;
+        let mut stdout = child.stdout.take()?;
         let reader = thread::spawn(move || {
             let mut bytes = Vec::new();
-            let _ = stdout.take(MAX_BYTES).read_to_end(&mut bytes);
-            bytes
+            let _ = stdout.read_to_end(&mut bytes);
+            newest(bytes)
         });
         let deadline = Instant::now() + timeout;
         let status = loop {
@@ -87,6 +87,17 @@ impl Runner for RealRunner {
             .status()
             .is_ok_and(|s| s.success())
     }
+}
+
+/// The last 64 KiB of a long output, from the start of a line. For the
+/// journal those are the newest lines.
+fn newest(mut bytes: Vec<u8>) -> Vec<u8> {
+    let extra = bytes.len().saturating_sub(MAX_BYTES);
+    if extra > 0 {
+        let line = bytes[extra - 1..].iter().position(|b| *b == b'\n');
+        bytes.drain(..extra + line.unwrap_or(0));
+    }
+    bytes
 }
 
 /// `program` as given when PATH has it, else from the first of `sbin` that
@@ -158,7 +169,7 @@ impl System {
     pub fn read_bytes(&self, absolute: &str) -> Option<Vec<u8>> {
         let mut bytes = Vec::new();
         let file = fs::File::open(self.path(absolute)).ok()?;
-        file.take(MAX_BYTES).read_to_end(&mut bytes).ok()?;
+        file.take(MAX_BYTES as u64).read_to_end(&mut bytes).ok()?;
         Some(bytes)
     }
 
@@ -219,11 +230,16 @@ impl System {
         Some(target.to_string_lossy().into_owned())
     }
 
-    /// Owner, group and permission bits.
+    /// Owner, group and permission bits. With an ACL the mode's group bits
+    /// are its mask, so the group's own entry is what counts.
     #[must_use]
     pub fn access(&self, absolute: &str) -> Option<(u32, u32, u32)> {
         let meta = fs::metadata(self.path(absolute)).ok()?;
-        Some((meta.uid(), meta.gid(), meta.mode() & 0o7777))
+        let group = posix_acl(&self.acl(absolute), ACL_GROUP).next();
+        let mode = group.map_or(meta.mode(), |(perms, _)| {
+            meta.mode() & !0o070 | u32::from(perms) << 3
+        });
+        Some((meta.uid(), meta.gid(), mode & 0o7777))
     }
 
     /// Users a POSIX ACL gives all of `perms` (0o4 read, 0o2 write),
@@ -231,15 +247,18 @@ impl System {
     /// the logged-in user.
     #[must_use]
     pub fn acl_users(&self, absolute: &str, perms: u16) -> Vec<u32> {
+        posix_acl(&self.acl(absolute), ACL_USER)
+            .filter(|(given, _)| given & perms == perms)
+            .map(|(_, uid)| uid)
+            .collect()
+    }
+
+    fn acl(&self, absolute: &str) -> Vec<u8> {
         let mut value = vec![0_u8; 1024];
-        let Ok(len) = rustix::fs::getxattr(
-            self.path(absolute),
-            "system.posix_acl_access",
-            &mut value[..],
-        ) else {
-            return Vec::new();
-        };
-        posix_acl_users(&value[..len], perms)
+        let path = self.path(absolute);
+        let len = rustix::fs::getxattr(path, "system.posix_acl_access", &mut value[..]);
+        value.truncate(len.unwrap_or(0));
+        value
     }
 
     /// Stdout of a successful run of `line`, split on spaces (never through
@@ -281,32 +300,27 @@ impl System {
     }
 }
 
-/// The kernel's ACL xattr: a little-endian version word (2), then entries
-/// of tag (u16), permissions (u16) and id (u32). Named users are tag 2, and
-/// a mask entry (tag 0x10) limits what they get.
-#[must_use]
-pub fn posix_acl_users(value: &[u8], perms: u16) -> Vec<u32> {
-    const USER: u16 = 0x02;
+/// Named users and the owning group in the kernel's ACL xattr.
+const ACL_USER: u16 = 0x02;
+const ACL_GROUP: u16 = 0x04;
+
+/// The permissions and ids of an ACL's entries with `tag`. The xattr is a
+/// little-endian version word (2), then entries of tag (u16), permissions
+/// (u16) and id (u32). A mask entry (tag 0x10) limits what the others get.
+fn posix_acl(value: &[u8], tag: u16) -> impl Iterator<Item = (u16, u32)> {
     const MASK: u16 = 0x10;
-    if value.get(..4) != Some(&2_u32.to_le_bytes()[..]) {
-        return Vec::new();
-    }
-    let entries: Vec<(u16, u16, u32)> = value[4..]
+    let entries = value.strip_prefix(&2_u32.to_le_bytes()).unwrap_or_default();
+    let entries: Vec<(u16, u16, u32)> = entries
         .chunks_exact(8)
         .map(|e| {
             let word = |at: usize| u16::from_le_bytes([e[at], e[at + 1]]);
-            (
-                word(0),
-                word(2),
-                u32::from_le_bytes([e[4], e[5], e[6], e[7]]),
-            )
+            let id = u32::from_le_bytes([e[4], e[5], e[6], e[7]]);
+            (word(0), word(2), id)
         })
         .collect();
-    let mask = entries.iter().find(|e| e.0 == MASK).map_or(perms, |e| e.1);
-    let users = entries
-        .iter()
-        .filter(|e| e.0 == USER && e.1 & mask & perms == perms);
-    users.map(|e| e.2).collect()
+    let mask = entries.iter().find(|e| e.0 == MASK).map_or(0o7, |e| e.1);
+    let tagged = entries.into_iter().filter(move |e| e.0 == tag);
+    tagged.map(move |(_, perms, id)| (perms & mask, id))
 }
 
 /// A module identity as the kernel prints it: short, plain characters.
@@ -371,15 +385,12 @@ mod tests {
             }
             bytes
         };
+        let found = |entries: &[_], tag| posix_acl(&acl(entries), tag).collect::<Vec<_>>();
         let user = (2, 6, 1000);
-        assert_eq!(
-            posix_acl_users(&acl(&[(1, 6, 0), user, (0x10, 6, 0)]), 0o6),
-            [1000]
-        );
-        assert!(posix_acl_users(&acl(&[user, (0x10, 4, 0)]), 0o2).is_empty());
-        assert!(posix_acl_users(&acl(&[(2, 4, 1000)]), 0o2).is_empty());
-        assert!(posix_acl_users(&acl(&[(2, 2, 1000)]), 0o6).is_empty());
-        assert!(posix_acl_users(&[1, 0, 0, 0], 0o2).is_empty());
+        assert_eq!(found(&[(1, 6, 0), user, (0x10, 6, 0)], 2), [(6, 1000)]);
+        assert_eq!(found(&[user, (4, 6, 0), (0x10, 4, 0)], 2), [(4, 1000)]);
+        assert_eq!(found(&[user, (4, 4, 0), (0x10, 6, 0)], 4), [(4, 0)]);
+        assert!(posix_acl(&[1, 0, 0, 0], 2).next().is_none());
     }
 
     #[test]
@@ -392,6 +403,12 @@ mod tests {
                 stdout: "hi".into()
             })
         );
+        // A long output counts as a success and keeps its last lines whole.
+        let long = RealRunner
+            .output(&["seq", "100000"], PROBE_TIMEOUT)
+            .unwrap();
+        assert!(long.success && long.stdout.ends_with("\n100000"));
+        assert!(long.stdout.starts_with("89"), "{}", &long.stdout[..20]);
         assert!(
             RealRunner
                 .output(&["sleep", "5"], Duration::from_millis(50))

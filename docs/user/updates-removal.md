@@ -17,7 +17,8 @@ keeper. To run the new version, reboot, or restart both yourself:
 sudo systemctl restart hyperflux-next-bridge.service hyperflux-next-keeper.service
 ```
 
-Then run `hyperfluxctl doctor`. When an update brings new OpenRazer
+Then run `hyperfluxctl doctor`. Until the new bridge runs, it reports
+[HFX-214](troubleshooting.md#hfx-214). When an update brings new OpenRazer
 drivers, Doctor reports [HFX-401](troubleshooting.md#hfx-401) until you
 reboot.
 

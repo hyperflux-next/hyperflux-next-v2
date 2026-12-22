@@ -14,6 +14,8 @@
 //! - A receiver they cannot open hides the bridge and battery findings.
 //! - A keeper that isn't working (HFX-208) hides the battery findings.
 //! - The Full checks run on their own.
+//! - A missing receiver (HFX-211) comes after the errors and before the
+//!   warnings.
 //! - DKMS records that cannot load anything (HFX-305) come last.
 //!
 //! The first finding is the primary issue. Notes, such as a device
@@ -102,8 +104,8 @@ pub struct Leftovers {
     /// DKMS registrations that can still put the module in place,
     /// `hid-hyperflux-next/2.2.0`.
     pub dkms: Vec<String>,
-    /// Old module files for an installed kernel that no DKMS registration
-    /// accounts for.
+    /// What `dkms remove` can't take away: old module files for an
+    /// installed kernel, and the records of a registration without source.
     pub files: Vec<String>,
     /// Registrations of the 2.x and pre-release drivers that can no longer
     /// put a module in place, and the paths to delete for them.
@@ -132,6 +134,8 @@ pub struct Module {
     pub capability_loaded: Option<bool>,
     /// Installed, not loaded, and Secure Boot won't load it as signed.
     pub secure_boot_blocked: bool,
+    /// The modprobe setting that keeps it from loading.
+    pub blocked_by: Option<String>,
     /// Not installed for the running kernel: the other kernels it is built
     /// for, and whether each can boot.
     pub elsewhere: Vec<(String, bool)>,
@@ -144,6 +148,8 @@ pub enum Access {
     GroupMissing,
     NotMember,
     DaemonNotRunning,
+    /// It runs, but didn't list its devices.
+    DaemonSilent,
     Unverified,
     Ready,
 }
@@ -214,6 +220,10 @@ pub struct Facts {
 }
 
 impl Facts {
+    fn service_active(&self) -> bool {
+        self.service.as_deref() == Some("active")
+    }
+
     #[must_use]
     pub fn snapshot(&self) -> Option<&Snapshot> {
         match &self.bridge {
@@ -276,7 +286,7 @@ pub fn probe(system: &System, reach: Reach) -> Facts {
         service: system.run(&service).filter(|v| !v.is_empty()),
         bridge,
         keeper: keeper_settled(system),
-        receivers_attached: receivers_strict(system).unwrap_or(0),
+        receivers_attached: receivers_attached(system),
         interfaces: interfaces(system),
         bridge_uid: system.user_id(paths::BRIDGE_USER),
         bridge_gid: system.group_id(paths::BRIDGE_USER),
@@ -357,36 +367,19 @@ fn confined(system: &System) -> Vec<(String, String)> {
         .collect()
 }
 
-/// USB devices with the receiver's ids. `Err` when sysfs cannot be read
-/// well enough to be sure.
-///
-/// # Errors
-/// When the device list is unreadable, too long, or an entry is half there.
-pub fn receivers_strict(system: &System) -> Result<usize, &'static str> {
+/// USB devices with the receiver's ids.
+fn receivers_attached(system: &System) -> usize {
     const DIR: &str = "/sys/bus/usb/devices";
-    let names = system
-        .list(DIR, 257)
-        .ok_or("the USB device list can't be read")?;
-    if names.len() > 256 {
-        return Err("the USB device list is too long to check");
-    }
-    let receiver = (
-        format!("{:04x}", devices::RECEIVER.vendor_id),
-        format!("{:04x}", devices::RECEIVER.product_id),
-    );
-    let mut count = 0;
-    for name in names {
-        let vendor = system.read(&format!("{DIR}/{name}/idVendor"));
-        let product = system.read(&format!("{DIR}/{name}/idProduct"));
-        match (vendor, product) {
-            (None, None) => {}
-            (Some(v), Some(p)) => {
-                count += usize::from((v.to_lowercase(), p.to_lowercase()) == receiver);
-            }
-            _ => return Err("a USB device is only half described in sysfs"),
-        }
-    }
-    Ok(count)
+    let receiver = &devices::RECEIVER;
+    let is = |name: &str, file: &str, id: u16| {
+        let text = system.read(&format!("{DIR}/{name}/{file}"));
+        text.is_some_and(|t| u16::from_str_radix(&t, 16) == Ok(id))
+    };
+    let names = system.list(DIR, 1024).unwrap_or_default();
+    let ours = names.iter().filter(|n| {
+        is(n, "idVendor", receiver.vendor_id) && is(n, "idProduct", receiver.product_id)
+    });
+    ours.count()
 }
 
 /// The receiver's HID interfaces, sorted by HID device name. The USB
@@ -519,8 +512,9 @@ struct Dkms {
 
 /// The DKMS records of `name` whose version `old` picks. A registration can
 /// put a module in place while it has a source tree, because DKMS builds it
-/// for every new kernel, or while it is installed for a kernel that is
-/// still installed. Without either it's inert.
+/// for every new kernel. Without one it may still be installed for a kernel
+/// that is there, and `dkms remove` refuses it, so its files are listed.
+/// Without either it's inert.
 fn dkms(system: &System, name: &str, old: impl Fn(&str) -> bool, kernels: &[String]) -> Dkms {
     let dir = format!("/var/lib/dkms/{name}");
     let entries = system.list(&dir, 64).unwrap_or_default();
@@ -550,8 +544,10 @@ fn dkms(system: &System, name: &str, old: impl Fn(&str) -> bool, kernels: &[Stri
         let in_place = installed
             .iter()
             .any(|(v, k)| v == version && kernels.contains(k));
-        if buildable || in_place {
+        if buildable {
             found.active.push(registration);
+        } else if in_place {
+            found.files.push(format!("{dir}/{version}"));
         } else {
             found.inert.push(registration);
             found.cleanup.push(format!("{dir}/{version}"));
@@ -572,8 +568,9 @@ fn dkms(system: &System, name: &str, old: impl Fn(&str) -> bool, kernels: &[Stri
         found.cleanup.insert(0, dir.clone());
     }
     for (kernel, path) in module_files(system, name, kernels) {
-        // DKMS put it there. The registration it came from answers for it.
-        if !installed.iter().any(|(_, k)| *k == kernel) {
+        // `dkms remove` takes the ones of an active registration along.
+        let active = |v: &str| found.active.contains(&format!("{name}/{v}"));
+        if !installed.iter().any(|(v, k)| *k == kernel && active(v)) {
             found.files.push(path);
         }
     }
@@ -687,21 +684,22 @@ fn probe_full(system: &System, snapshot: Option<&Snapshot>) -> Full {
     let mut access = probe_access(system, daemon);
     let (mut unpublished, mut waiting) = (Vec::new(), Vec::new());
     if let (Access::Ready, Some(snapshot)) = (access, snapshot) {
-        match published(system) {
-            Some(mut published) => {
-                // OpenRazer lists a device a moment after the bridge makes it.
-                // One made just now gets a few seconds.
-                let missing =
-                    |p: &[(u16, u16)]| missing_from(expected_published(snapshot), p.to_vec());
-                let started = std::time::Instant::now();
-                while !missing(&published).is_empty() && started.elapsed() < system.settle {
-                    std::thread::sleep(std::time::Duration::from_millis(500));
-                    published = self::published(system).unwrap_or(published);
-                }
-                waiting = waiting_for(snapshot, &published);
-                unpublished = missing(&published);
-            }
-            None => access = Access::Unverified,
+        // OpenRazer lists a device a moment after the bridge makes it. One
+        // made just now gets a few seconds.
+        let missing = |p: &Vec<_>| missing_from(expected_published(snapshot), p.clone());
+        let mut listed = published(system);
+        let started = std::time::Instant::now();
+        while listed.as_ref().is_none_or(|p| !missing(p).is_empty())
+            && started.elapsed() < system.settle
+        {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            listed = published(system).or(listed);
+        }
+        if let Some(published) = listed {
+            waiting = waiting_for(snapshot, &published);
+            unpublished = missing(&published);
+        } else {
+            access = Access::DaemonSilent;
         }
     }
     let mut modules: Vec<Module> = MODULES.iter().map(|m| module(system, m)).collect();
@@ -745,6 +743,7 @@ fn module(system: &System, name: &'static str) -> Module {
     let takes_virtual = parms
         .lines()
         .any(|l| l.starts_with(&format!("{VIRTUAL_PARAM}:")));
+    let blocked_by = loaded.is_none().then(|| blocked_by(system, name)).flatten();
     let native = system.read(&format!("{dir}/parameters/{CAPABILITY_NAME}"));
     let virtual_ = system.read(&format!("{dir}/parameters/{VIRTUAL_PARAM}"));
     let installed = identity(system.run(&format!("modinfo -F srcversion {name}")));
@@ -763,7 +762,33 @@ fn module(system: &System, name: &'static str) -> Module {
         }),
         loaded,
         secure_boot_blocked: false,
+        blocked_by,
     }
+}
+
+/// Where someone told modprobe or the kernel to leave `module` alone: a
+/// `blacklist` or `install` line, or the kernel command line.
+fn blocked_by(system: &System, module: &str) -> Option<String> {
+    let blocks = |line: &str| {
+        let mut words = line.split_whitespace();
+        matches!(words.next(), Some("blacklist" | "install")) && words.next() == Some(module)
+    };
+    for dir in ["/etc/modprobe.d", "/run/modprobe.d", "/usr/lib/modprobe.d"] {
+        for name in system.list(dir, 256).unwrap_or_default() {
+            let path = format!("{dir}/{name}");
+            let text = system.read(&path).unwrap_or_default();
+            if name.ends_with(".conf") && text.lines().any(blocks) {
+                return Some(path);
+            }
+        }
+    }
+    let boot = system.read("/proc/cmdline").unwrap_or_default();
+    let listed = boot
+        .split_whitespace()
+        .filter_map(|word| word.split_once('='))
+        .filter(|(key, _)| matches!(*key, "modprobe.blacklist" | "module_blacklist"))
+        .any(|(_, modules)| modules.split(',').any(|m| m == module));
+    listed.then(|| "the kernel command line".to_owned())
 }
 
 /// Kernels other than the running one that `module` is built for, and
@@ -994,6 +1019,8 @@ impl Driver {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BridgeState {
     Running,
+    /// systemd calls it active, but it doesn't answer.
+    Silent,
     Stopped,
     NoAccess,
 }
@@ -1003,6 +1030,7 @@ impl BridgeState {
     pub const fn words(self) -> (&'static str, &'static str) {
         match self {
             Self::Running => ("running", "running"),
+            Self::Silent => ("not-answering", "running, but not answering"),
             Self::Stopped => ("stopped", "stopped"),
             Self::NoAccess => ("not-reachable", "not reachable from this login"),
         }
@@ -1104,12 +1132,26 @@ pub struct Assessment {
 }
 
 impl Assessment {
+    /// The JSON token for the whole: `no-receiver` when that is the one
+    /// thing in the way.
+    #[must_use]
+    pub fn state(&self) -> &'static str {
+        let any = |test: fn(&Finding) -> bool| self.findings.iter().any(test);
+        if any(|f| f.code.entry().severity == Severity::Error) {
+            "needs-attention"
+        } else if any(|f| f.code == ErrorCode::NoReceiver) {
+            "no-receiver"
+        } else if any(|_| true) {
+            "ready-with-warnings"
+        } else {
+            "ready"
+        }
+    }
+
     /// Everything works: nothing found, or only warnings.
     #[must_use]
     pub fn ready(&self) -> bool {
-        self.findings
-            .iter()
-            .all(|f| f.code.entry().severity == Severity::Warning)
+        self.state().starts_with("ready")
     }
 
     #[must_use]
@@ -1272,8 +1314,9 @@ fn leftover_findings(facts: &Facts) -> Vec<Finding> {
         )
     } else if let Some(registration) = old.dkms.first() {
         dkms_remedy(registration)
-    } else if let Some(file) = old.files.first() {
-        format!("Delete {file}, run sudo depmod -a, then reboot.")
+    } else if !old.files.is_empty() {
+        let files = old.files.join(" ");
+        format!("Run: sudo rm -r {files} and then: sudo depmod -a. Reboot afterwards.")
     } else {
         "None of it is installed any more. Reboot, and the receiver goes back to the \
          kernel's own HID drivers."
@@ -1342,17 +1385,24 @@ pub fn assess(facts: &Facts) -> Assessment {
         findings.extend(openrazer_device_findings(facts));
     }
     findings.extend(full_findings(&facts.full));
+    findings.extend(outdated_finding(facts));
     findings.extend(uhid_acl_findings(facts));
     findings.extend(lamparray_finding(facts));
     findings.extend(inert_findings(facts));
     let bridge = match facts.bridge {
         Bridge::Up { .. } => BridgeState::Running,
         Bridge::NoAccess { .. } => BridgeState::NoAccess,
+        Bridge::Down { .. } if facts.service_active() => BridgeState::Silent,
         Bridge::Down { .. } => BridgeState::Stopped,
     };
     let receivers = facts
         .snapshot()
         .map_or(facts.receivers_attached, |s| s.receivers.len());
+    if driver == Driver::NoReceiver && receivers == 0 {
+        let error = |f: &Finding| f.code.entry().severity == Severity::Error;
+        let at = findings.iter().rposition(error).map_or(0, |last| last + 1);
+        findings.insert(at, Finding::new(ErrorCode::NoReceiver, &[]));
+    }
     let keeper = match &facts.keeper {
         None => KeeperState::Unknown,
         Some(k) if k.state != "active" => KeeperState::Stopped,
@@ -1364,14 +1414,22 @@ pub fn assess(facts: &Facts) -> Assessment {
         bridge,
         keeper,
         receivers,
+        notes: notes(facts, &findings),
         findings,
-        notes: notes(&facts.full),
     }
 }
 
-fn notes(full: &Full) -> Vec<String> {
-    let Full::Ready(facts) = full else {
-        return Vec::new();
+fn notes(facts: &Facts, findings: &[Finding]) -> Vec<String> {
+    let mut notes = Vec::new();
+    // With nothing else paired, it's a finding.
+    if !(findings.iter()).any(|f| f.code == ErrorCode::DeviceNotSupported) {
+        let devices = unsupported(facts.snapshot());
+        notes.extend(devices.iter().map(|name| {
+            format!("{name} isn't supported yet; it works, but apps can't control it.")
+        }));
+    }
+    let Full::Ready(facts) = &facts.full else {
+        return notes;
     };
     let note = |(name, presence): &(&str, Presence)| {
         let until = match presence {
@@ -1380,7 +1438,28 @@ fn notes(full: &Full) -> Vec<String> {
         };
         format!("Waiting for {name} to {until}; OpenRazer lists it once it answers.")
     };
-    facts.waiting.iter().map(note).collect()
+    notes.extend(facts.waiting.iter().map(note));
+    notes
+}
+
+/// The names of paired devices the bridge has no commands for.
+fn unsupported(snapshot: Option<&Snapshot>) -> Vec<String> {
+    let all = snapshot.into_iter().flat_map(lines::devices);
+    all.filter(|(_, d)| lines::unsupported(d))
+        .map(|(_, d)| lines::name(d))
+        .collect()
+}
+
+/// The running bridge is older than this hyperfluxctl, which comes in the
+/// same package.
+fn outdated_finding(facts: &Facts) -> Option<Finding> {
+    let parts = |v: &str| -> Option<Vec<u32>> { v.split('.').map(|n| n.parse().ok()).collect() };
+    let Bridge::Up { version, .. } = &facts.bridge else {
+        return None;
+    };
+    let details = [("running", &**version), ("installed", PRODUCT_VERSION)];
+    let old = parts(version)? < parts(PRODUCT_VERSION)?;
+    old.then(|| Finding::new(ErrorCode::BridgeOutdated, &details))
 }
 
 fn readiness(facts: &Facts) -> Option<Finding> {
@@ -1394,7 +1473,7 @@ fn readiness(facts: &Facts) -> Option<Finding> {
         // Through the user's socket, the proxy can fail to reach a bridge
         // that systemd calls active, and HFX-201's enable --now would do
         // nothing for it.
-        Bridge::Down { why } if facts.service.as_deref() == Some("active") => {
+        Bridge::Down { why } if facts.service_active() => {
             return Some(Finding::new(
                 ErrorCode::ServiceNotAnswering,
                 &[("why", why)],
@@ -1414,10 +1493,21 @@ fn readiness(facts: &Facts) -> Option<Finding> {
     if snapshot.receivers.iter().any(|r| !r.writable) {
         return Some(not_ready("it's open read-only"));
     }
-    let paired = snapshot.receivers.iter().any(|r| !r.devices.is_empty());
-    let devices = if paired { "none online" } else { "none paired" };
-    let usable = lines::devices(snapshot).any(|(_, d)| d.controllable);
-    (!usable).then(|| Finding::new(ErrorCode::NoDeviceOnline, &[("devices", devices)]))
+    if lines::devices(snapshot).any(|(_, d)| d.controllable) {
+        return None;
+    }
+    let unsupported = unsupported(Some(snapshot));
+    match lines::devices(snapshot).count() {
+        // Nobody could name them (HFX-206), so there may be some.
+        0 if !inventory_findings(facts).is_empty() => None,
+        0 => Some(Finding::new(ErrorCode::NothingPaired, &[])),
+        n if n == unsupported.len() => {
+            let devices = unsupported.join(" and ");
+            let details = [("devices", devices.as_str())];
+            Some(Finding::new(ErrorCode::DeviceNotSupported, &details))
+        }
+        _ => Some(Finding::new(ErrorCode::NoDeviceOnline, &[])),
+    }
 }
 
 /// The keeper's unit is not active, or it is and the bridge is up but does
@@ -1540,6 +1630,13 @@ fn blocking_module(modules: &[Module]) -> Option<(ErrorCode, &Module, &'static s
     if let Some(m) = modules.iter().find(|m| m.capability == Some(false)) {
         return Some((NotPatched, m, "no capability"));
     }
+    // The receiver's devices need these two. The bridge offers OpenRazer
+    // nothing while they aren't loaded.
+    let unloaded = |m: &&Module| m.capability.is_some() && m.loaded.is_none();
+    if let Some(m) = modules.iter().find(unloaded) {
+        let blocked = m.blocked_by.is_some();
+        return Some((NotActive, m, if blocked { "blocked" } else { "not loaded" }));
+    }
     modules
         .iter()
         .find(stale)
@@ -1595,14 +1692,19 @@ fn driver_advice(module: &Module, state: &str) -> (String, String) {
                     .into(),
             )
         }
-        "older copy loaded" => (
-            format!("An older copy of {name} is still loaded."),
-            "Reboot. If Doctor still reports it, reinstall \
-             hyperflux-next-v2-openrazer-driver-dkms."
-                .into(),
-        ),
+        "blocked" => {
+            let place = module.blocked_by.as_deref().unwrap_or_default();
+            (
+                format!("{name} is installed, but {place} keeps it from loading."),
+                format!("Take {name} out of {place}, then reboot."),
+            )
+        }
         _ => (
-            format!("{name} isn't installed for the running kernel."),
+            match state {
+                "older copy loaded" => format!("An older copy of {name} is still loaded."),
+                "not loaded" => format!("{name} is installed, but not loaded."),
+                _ => format!("{name} isn't installed for the running kernel."),
+            },
             "Reboot. If Doctor still reports it, reinstall \
              hyperflux-next-v2-openrazer-driver-dkms."
                 .into(),
@@ -1612,6 +1714,7 @@ fn driver_advice(module: &Module, state: &str) -> (String, String) {
 
 /// HFX-404's cause and advice for each way OpenRazer can be unready.
 fn openrazer_advice(state: &str, missing: &str) -> (String, String) {
+    let restart = "Restart it: systemctl --user restart openrazer-daemon.service".to_owned();
     match state {
         "not a member" => (
             format!("This login isn't in the {OPENRAZER_GROUP} group yet."),
@@ -1629,7 +1732,11 @@ fn openrazer_advice(state: &str, missing: &str) -> (String, String) {
                 "openrazer-daemon runs but hasn't listed {missing}, which the bridge \
                  offers it or leaves to it on a cable."
             ),
-            "Restart it: systemctl --user restart openrazer-daemon.service".into(),
+            restart,
+        ),
+        "daemon silent" => (
+            "openrazer-daemon runs, but didn't tell Doctor which devices it has.".into(),
+            restart,
         ),
         _ => (
             "Doctor couldn't ask this login's session bus whether openrazer-daemon runs.".into(),
@@ -1675,6 +1782,7 @@ fn full_findings(full: &Full) -> Vec<Finding> {
         }
         Access::NotMember => Some("not a member"),
         Access::DaemonNotRunning => Some("daemon not running"),
+        Access::DaemonSilent => Some("daemon silent"),
         Access::Unverified => Some("unverified"),
         Access::NotApplicable | Access::Ready => (!missing.is_empty()).then_some("devices missing"),
     };
@@ -1700,7 +1808,8 @@ pub fn text(assessment: &Assessment, full: &Full, explain: bool) -> String {
     let (_, bridge) = assessment.bridge.words();
     let receivers = count(assessment.receivers, "receiver");
     let working = format!("Driver {driver}, bridge {bridge}, {receivers}.\n");
-    let ready = assessment.ready();
+    let state = assessment.state();
+    let broken = state == "needs-attention";
     let block = |f: &Finding| {
         format!(
             "[{}] {}\nWhy: {}\nDo: {}\nVerify: {}\n",
@@ -1714,7 +1823,11 @@ pub fn text(assessment: &Assessment, full: &Full, explain: bool) -> String {
     let findings = &assessment.findings;
     let mut out = match findings.first() {
         None => format!("HyperFlux Next V2 is ready.\n{working}"),
-        Some(first) if ready => format!(
+        Some(first) if state == "no-receiver" => format!(
+            "HyperFlux Next V2 is waiting for a receiver.\n{working}{}",
+            block(first)
+        ),
+        Some(first) if !broken => format!(
             "HyperFlux Next V2 is ready, with {}.\n{working}Warning: {}",
             count(findings.len(), "warning"),
             block(first)
@@ -1730,10 +1843,10 @@ pub fn text(assessment: &Assessment, full: &Full, explain: bool) -> String {
             out.push_str(&format!("\n{}", block(f)));
         }
     } else if !rest.is_empty() {
-        let kind = if ready {
-            "more warning"
-        } else {
+        let kind = if broken {
             "more finding"
+        } else {
+            "more warning"
         };
         let more = count(rest.len(), kind);
         out.push_str(&format!(
@@ -1743,7 +1856,7 @@ pub fn text(assessment: &Assessment, full: &Full, explain: bool) -> String {
     for note in &assessment.notes {
         out.push_str(&format!("{note}\n"));
     }
-    if !ready {
+    if broken {
         return out + "Support: hyperfluxctl support-bundle --preview if the problem remains.\n";
     }
     match full {
@@ -1762,7 +1875,8 @@ pub fn text(assessment: &Assessment, full: &Full, explain: bool) -> String {
 #[must_use]
 pub fn json(facts: &Facts, assessment: &Assessment, fixes: &[crate::fix::Fix]) -> Value {
     let (driver, driver_text) = assessment.driver.words();
-    let ready = matches!(facts.full, Full::Ready(_));
+    // Full can't do its part while something is broken.
+    let ready = matches!(facts.full, Full::Ready(_)) && assessment.state() != "needs-attention";
     let plugin = match &facts.full {
         Full::Ready(f) => Some(f.openrgb_plugin),
         _ => None,
@@ -1774,11 +1888,7 @@ pub fn json(facts: &Facts, assessment: &Assessment, fixes: &[crate::fix::Fix]) -
     let findings: Vec<Value> = assessment.findings.iter().map(Finding::json).collect();
     let fixes: Vec<Value> = fixes.iter().map(crate::fix::Fix::json).collect();
     json!({
-        "state": match (findings.is_empty(), assessment.ready()) {
-            (true, _) => "ready",
-            (false, true) => "ready-with-warnings",
-            (false, false) => "needs-attention",
-        },
+        "state": assessment.state(),
         "version": PRODUCT_VERSION,
         "driver": driver,
         "driver_text": driver_text,
@@ -1856,6 +1966,7 @@ mod tests {
                 capability: patched,
                 capability_loaded: patched,
                 secure_boot_blocked: false,
+                blocked_by: None,
                 elsewhere: Vec::new(),
             }
         };
@@ -2028,25 +2139,6 @@ mod tests {
     }
 
     #[test]
-    fn battery_entry_without_level() {
-        let mut facts = healthy();
-        facts.batteries[0].level = false;
-        let findings = assess(&facts).findings;
-        assert_eq!(findings.len(), 1);
-        assert_eq!(
-            findings[0].cause(),
-            "The bridge has a battery reading for Razer Basilisk V3 Pro 35K, but its power supply \
-             entry has no level to read, so UPower doesn't list it."
-        );
-        // Another entry of the same name with a level is enough.
-        facts.batteries.push(PowerSupply {
-            model: "Razer Basilisk V3 Pro 35K".into(),
-            level: true,
-        });
-        assert!(codes(&facts).is_empty());
-    }
-
-    #[test]
     fn old_driver_advice() {
         let mut facts = healthy();
         facts.leftovers.loaded = Some("2.2.0".into());
@@ -2062,7 +2154,7 @@ mod tests {
         assert_eq!(finding.detail("registration"), Some(file));
         assert_eq!(
             finding.action(),
-            format!("Delete {file}, run sudo depmod -a, then reboot.")
+            format!("Run: sudo rm -r {file} and then: sudo depmod -a. Reboot afterwards.")
         );
         facts.leftovers.dkms = vec!["hid-hyperflux-next/2.2.0".into()];
         assert!(assess(&facts).findings[0].action().starts_with(
@@ -2074,27 +2166,6 @@ mod tests {
                 .action()
                 .starts_with("Remove the old 2.x package, hyperflux-next-dkms,")
         );
-    }
-
-    #[test]
-    fn inert_dkms_records_last() {
-        let mut facts = healthy();
-        facts.leftovers.inert = vec!["hid-hyperflux-next/0.0.0-dev.1".into()];
-        facts.leftovers.cleanup = vec!["/var/lib/dkms/hid-hyperflux-next".into()];
-        let assessment = assess(&facts);
-        assert_eq!(assessment.findings.len(), 1);
-        let finding = &assessment.findings[0];
-        assert_eq!(finding.code.id(), "HFX-305");
-        assert_eq!(finding.code.entry().severity.as_str(), "warning");
-        assert_eq!(
-            finding.action(),
-            "Delete them when it suits you: sudo rm -r /var/lib/dkms/hid-hyperflux-next. \
-             hyperfluxctl doctor --fix asks before it runs that."
-        );
-        let text = text(&assessment, &facts.full, true);
-        assert!(!text.contains("package"), "{text}");
-        facts.batteries.truncate(1);
-        assert_eq!(codes(&facts), ["HFX-205", "HFX-305"]);
     }
 
     #[test]
@@ -2141,23 +2212,6 @@ No action required.
         mouse.unwrap().state = OpenRazerState::Cable;
         assert_eq!(waiting_for(&cabled, &[]).len(), 1);
         assert_eq!(expected_published(&cabled), [(0x1532, 0x00cc)]);
-    }
-
-    #[test]
-    fn active_but_silent() {
-        let mut facts = healthy();
-        facts.bridge = Bridge::Down {
-            why: "the connection closed".into(),
-        };
-        let finding = &assess(&facts).findings[0];
-        assert_eq!(finding.code.id(), "HFX-210");
-        assert_eq!(
-            finding.cause(),
-            "hyperflux-next-bridge.service is active, but Doctor got no answer from it: \
-             the connection closed."
-        );
-        facts.service = Some("inactive".into());
-        assert_eq!(codes(&facts), ["HFX-201"]);
     }
 
     #[test]

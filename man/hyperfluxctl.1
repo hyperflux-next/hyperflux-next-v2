@@ -45,6 +45,9 @@ runs and the bridge has it, as systemd reports it.
 When Doctor only has warnings, the next thing is
 .BR "no action required" ,
 with the number of warnings.
+A device marked
+.I not supported yet
+types and moves, but apps can't control it.
 .TP
 .B devices
 One block per device.
@@ -111,6 +114,8 @@ Then it explains the first problem it finds.
 Warnings, such as a uaccess ACL on /dev/uhid, count as findings too.
 When there is nothing but warnings, it says HyperFlux Next V2 is ready,
 gives the number of warnings and explains the first one.
+With no receiver plugged in and nothing broken, it says HyperFlux Next V2
+is waiting for one.
 .B \-\-explain
 explains every finding.
 .B \-\-fix
@@ -279,6 +284,13 @@ and
 as in
 .BR support\-bundle .
 When the journal can't be read, the report says so.
+A part that can't be made is left out and named at the end.
+.B bench
+is one for devices that aren't supported yet.
+The report is still worth sending.
+With
+.BR \-\-json ,
+the steps go to standard error.
 .TP
 \fBsupport\-bundle\fR [\fB\-\-preview\fR] [\fB\-\-output\fR \fIpath\fR]
 Writes one JSON file for a bug report, readable only by you and never
@@ -316,7 +328,7 @@ Fine.
 Usage error, or the command failed.
 .TP
 .B 2
-Doctor found something: a problem, or only warnings.
+Doctor found something: a problem, a missing receiver, or only warnings.
 .B status
 exits 0 even when Doctor would find something.
 .B stall\-check
