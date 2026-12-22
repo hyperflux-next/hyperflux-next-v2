@@ -29,10 +29,14 @@ use std::path::Path;
 
 /// One receiver as sysfs shows it: its USB device and the hidraw node of
 /// each interface.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Found {
     pub usb_path: String,
     pub nodes: BTreeMap<u8, String>,
+    /// Interface 0's HID device, such as `0003:1532:00CF.0001`. The kernel
+    /// counts these up and gives a replugged receiver its old hidraw numbers,
+    /// so this tells the two apart when both changes are read at once.
+    pub instance: String,
 }
 
 pub trait HidHost {
@@ -397,13 +401,10 @@ impl HidHost for SysHidraw {
                 continue;
             };
             let wanted = format!(":{:04X}:{:04X}.", RECEIVER.vendor_id, RECEIVER.product_id);
-            if !hid
-                .file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.contains(&wanted))
-            {
+            let hid_name = hid.file_name().and_then(|n| n.to_str());
+            let Some(hid_name) = hid_name.filter(|n| n.contains(&wanted)) else {
                 continue;
-            }
+            };
             let Some(interface) = hid.parent() else {
                 continue;
             };
@@ -416,14 +417,15 @@ impl HidHost for SysHidraw {
                 continue;
             };
             let node = format!("/dev/{}", entry.file_name().to_string_lossy());
-            receivers
-                .entry(usb.to_owned())
-                .or_insert_with(|| Found {
-                    usb_path: usb.to_owned(),
-                    nodes: BTreeMap::new(),
-                })
-                .nodes
-                .insert(number, node);
+            let found = receivers.entry(usb.to_owned()).or_insert_with(|| Found {
+                usb_path: usb.to_owned(),
+                nodes: BTreeMap::new(),
+                instance: String::new(),
+            });
+            if number == wire::IF_POINTER {
+                hid_name.clone_into(&mut found.instance);
+            }
+            found.nodes.insert(number, node);
         }
         Ok(receivers
             .into_values()
@@ -440,14 +442,14 @@ impl HidHost for SysHidraw {
     fn drain(&mut self) -> bool {
         let mut relevant = false;
         let mut buffer = vec![0_u8; 8192];
-        while let Ok(n) = rustix::io::read(&self.udev, &mut buffer) {
-            if n == 0 {
-                break;
-            }
-            relevant |=
-                crate::platform::udev_subsystem(&buffer[..n]).is_some_and(|s| s == "hidraw");
+        loop {
+            relevant |= match rustix::io::read(&self.udev, &mut buffer) {
+                // Too much at once, and the kernel dropped some: look again.
+                Err(Errno::NOBUFS) => true,
+                Err(_) | Ok(0) => return relevant,
+                Ok(n) => crate::platform::udev_subsystem(&buffer[..n]) == Some("hidraw"),
+            };
         }
-        relevant
     }
 
     fn open_input(&mut self, node: &str) -> Result<Box<dyn HidInput>, Errno> {
@@ -491,6 +493,48 @@ impl HidFeature for SysNode {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    /// One receiver that always has the same port and hidraw numbers.
+    struct Port(u32);
+
+    impl HidHost for Port {
+        fn scan(&mut self) -> io::Result<Vec<Found>> {
+            self.0 += 1;
+            Ok(vec![Found {
+                usb_path: "usb1/1-1".into(),
+                nodes: BTreeMap::from([(0, "/dev/hidraw0".into())]),
+                // Replugged between the second scan and the third.
+                instance: format!("0003:1532:00CF.{:04X}", 1 + self.0 / 3),
+            }])
+        }
+
+        fn watch_fd(&self) -> Option<BorrowedFd<'_>> {
+            None
+        }
+
+        fn drain(&mut self) -> bool {
+            true
+        }
+
+        fn open_input(&mut self, _: &str) -> Result<Box<dyn HidInput>, Errno> {
+            Err(Errno::NODEV)
+        }
+
+        fn open_feature(&mut self, _: &str) -> Result<Box<dyn HidFeature>, Errno> {
+            Err(Errno::NODEV)
+        }
+    }
+
+    #[test]
+    fn replug_with_the_same_numbers() {
+        let mut t = HidrawTransport::new(Box::new(Port(0)));
+        let port = t.scan().unwrap().remove(0);
+        assert_eq!(t.changes(), [NodeChange::Changed(port.clone())]);
+        let replugged = [NodeChange::Gone(port.clone()), NodeChange::Appeared(port)];
+        assert_eq!(t.changes(), replugged);
+    }
+
     #[test]
     fn feature_ioctl_numbers() {
         // As the kernel defines them for a 91-byte buffer (report id + 90).

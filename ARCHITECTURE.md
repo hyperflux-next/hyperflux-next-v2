@@ -717,7 +717,8 @@ At start the bridge scans `/sys/class/hidraw` for nodes whose HID device is
 `1532:00CF`, and groups them by USB device. A receiver needs nodes for
 interfaces 0 and 1. Interface 4 is optional. A hidraw uevent triggers a
 rescan. New nodes under the same USB port mean a replug, and a new
-generation.
+generation. So does a new HID instance (the `.0001` in its sysfs name), as
+a replugged receiver often gets its old hidraw numbers back.
 
 udev sets the group a moment after a node appears, which is why an open that
 fails with `EACCES` gets another try on each later hidraw uevent, even when

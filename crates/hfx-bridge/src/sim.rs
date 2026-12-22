@@ -320,7 +320,7 @@ fn lane_index(lane: Lane) -> usize {
 /// the rest when there is news.
 #[derive(Serialize, Deserialize)]
 struct Note {
-    receivers: Vec<(String, BTreeMap<u8, String>)>,
+    receivers: Vec<Found>,
     /// A sysfs tree with OpenRazer's files in it, for the bridge to use.
     sysfs: Option<PathBuf>,
     /// A kernel uevent for that tree.
@@ -366,7 +366,12 @@ impl World {
                 .into_iter()
                 .filter_map(|i| Some((i, r.hid_node(i)?)))
                 .collect();
-            (r.usb_path(), nodes)
+            let instance = r.generation.map_or(String::new(), |g| g.to_string());
+            Found {
+                usb_path: r.usb_path(),
+                nodes,
+                instance,
+            }
         });
         let (receivers, sysfs) = (receivers.collect(), self.sysfs.clone());
         Note {
@@ -884,13 +889,6 @@ pub struct SimHidraw {
     slept: Arc<AtomicU64>,
 }
 
-fn found(receivers: Vec<(String, BTreeMap<u8, String>)>) -> Vec<Found> {
-    receivers
-        .into_iter()
-        .map(|(usb_path, nodes)| Found { usb_path, nodes })
-        .collect()
-}
-
 impl SimHidraw {
     /// # Errors
     /// Fails when the simulator is not listening.
@@ -908,7 +906,7 @@ impl SimHidraw {
                 partial: Vec::new(),
                 closed: false,
             }),
-            found: found(note.receivers),
+            found: note.receivers,
             sysfs: note.sysfs,
             uevents: None,
             slept,
@@ -964,7 +962,7 @@ impl HidHost for SimHidraw {
         watch.fill();
         let mut changed = false;
         for note in frames(watch) {
-            self.found = found(note.receivers);
+            self.found = note.receivers;
             changed = true;
             if let (Some(uevent), Some(to)) = (note.uevent, &self.uevents) {
                 let _ = to.send(uevent.as_bytes());
