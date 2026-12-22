@@ -764,7 +764,9 @@ matched response with any status but 0x04. Presence follows from it:
 - `unreachable` after a keyboard identity with route byte 2. By that, the
   receiver says the keyboard is gone. The tested keyboard is the one device
   that has shown this. Any other gets a probe first, and turns `unreachable`
-  when the probe gets no answer.
+  when the probe gets no answer. The tested one often sends one more report
+  about 7 ms later, so for 50 ms only another identity report brings it
+  back.
 - `waiting` before any evidence in this generation, and after a system
   resume.
 

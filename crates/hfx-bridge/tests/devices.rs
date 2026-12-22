@@ -100,6 +100,60 @@ fn battery_device_kind_and_name() {
 }
 
 #[test]
+fn last_report_of_a_leaving_keyboard() {
+    let h = Harness::start();
+    let mut c = h.client(&[]);
+    until(&mut c, 5, |s| level(s, 0, KEYBOARD).is_some());
+    h.sim.set_asleep(0, KEYBOARD, true);
+    h.sim.identity(0, KEYBOARD, 0x0296, 2);
+    std::thread::sleep(Duration::from_millis(7));
+    h.sim.activity(0, KEYBOARD);
+    std::thread::sleep(Duration::from_millis(300));
+    let s = c.snapshot().unwrap();
+    assert_eq!(presence_of(&s, 0, KEYBOARD), Some(Presence::Unreachable));
+    // A key pressed later is life again.
+    h.sim.set_asleep(0, KEYBOARD, false);
+    h.sim.activity(0, KEYBOARD);
+    until(&mut c, 5, |s| {
+        presence_of(s, 0, KEYBOARD) == Some(Presence::Online)
+    });
+}
+
+#[test]
+fn battery_asked_while_an_app_draws() {
+    let h = Harness::start();
+    let mut c = h.client(&["wait"]);
+    until(&mut c, 5, |s| level(s, 0, POINTER) == Some(79));
+    let (mut app, token, lease) = common::leased(&h, &["native-routes"], POINTER);
+    let asked = || {
+        let sent = h.sim.requests(0, POINTER);
+        sent.iter().filter(|r| r[6..8] == [0x07, 0x80]).count()
+    };
+    let before = asked();
+    // Back after a sleep of the system the bridge wants to ask. It puts that
+    // off twice, for 12 s, and then asks between the app's frames.
+    h.sleep_and_wake();
+    let frame = report::build(0x1f, 0x0f, 0x04, &[1, 0, 200]);
+    common::wait_for(16, || {
+        let _ = app.transact(&lease, &token, &frame, timeout(500));
+        asked() > before
+    });
+}
+
+#[test]
+fn unlisted_mouse_beside_a_keyboard() {
+    let (h, _) = Harness::with(Options::before(|sim| sim.identity(0, POINTER, 0x0fff, 1)));
+    let mut c = h.client(&[]);
+    let s = until(&mut c, 5, |s| level(s, 0, KEYBOARD) == Some(64));
+    assert_eq!(s.receivers[0].inventory, Some(Inventory::Slots));
+    let mouse = device(&s, 0, POINTER).unwrap();
+    assert_eq!(
+        (mouse.product_id, mouse.support),
+        (0x0fff, Support::Unknown)
+    );
+}
+
+#[test]
 fn early_battery_report_resent() {
     let h = Harness::start();
     let mut c = h.client(&[]);

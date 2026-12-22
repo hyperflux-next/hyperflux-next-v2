@@ -23,6 +23,9 @@ use std::collections::BTreeMap;
 
 /// Evidence after this much silence on a lane means the device came back.
 pub const RETURN_AFTER_MS: u64 = 60_000;
+/// A tested keyboard that fell asleep often sent one more report 7 ms after
+/// the receiver had said it was gone.
+pub const LEAVING_MS: u64 = 50;
 
 pub const LANES: [Lane; 2] = [Lane::Pointer, Lane::Keyboard];
 
@@ -171,6 +174,8 @@ pub struct Device {
     pub learned: crate::wire::Learned,
     /// What it answered 00:81 with last, when the bridge saw it.
     pub firmware: Option<[u8; 2]>,
+    /// When the receiver last said this keyboard is gone.
+    pub gone_at: Option<u64>,
     /// Commands refused for not being in the list (class, id and size):
     /// how often, and when that was last logged.
     pub refused: BTreeMap<[u8; 3], (u32, u64)>,
@@ -205,6 +210,7 @@ impl Device {
             not_offered: None,
             learned: crate::wire::Learned::new(devices::first_get_delay_us(pid)),
             firmware: None,
+            gone_at: None,
             refused: BTreeMap::new(),
             driver_battery: false,
         };
@@ -282,6 +288,7 @@ impl Device {
     /// keyboard has shown that it means that. Any other is asked
     /// first, when the bridge can ask.
     fn gone(&mut self, at: u64, usable: bool) {
+        self.gone_at = Some(at);
         let tested = self.entry.is_some_and(|e| e.tier == Tier::Tested);
         if tested || !usable || !self.asks_battery() {
             self.presence = Presence::Unreachable;
@@ -326,6 +333,13 @@ impl Device {
         let due = *count == 1 || now >= *logged + REFUSED_LOG_MS;
         *logged = if due { now } else { *logged };
         due.then_some(*count)
+    }
+
+    /// What comes right after the receiver said a keyboard is gone is the
+    /// rest of its leaving (its keys let go, say) and no sign of life. One
+    /// that's back says so with an identity report of its own.
+    fn leaving(&self, at: u64) -> bool {
+        self.gone_at.is_some_and(|gone| at < gone + LEAVING_MS)
     }
 
     /// Records live evidence and returns true when it ends a long silence.
@@ -655,12 +669,12 @@ impl Receiver {
                     }
                     out.changes.push(Change::Reading(lane));
                 }
-                if live && d.evidence(at) {
+                if live && !d.leaving(at) && d.evidence(at) {
                     out.changes.push(Change::Returned(lane));
                 }
             }
             Event::Activity { lane } => {
-                if let Some(d) = self.device_mut(lane)
+                if let Some(d) = self.device_mut(lane).filter(|d| !d.leaving(at))
                     && live
                 {
                     d.activity(at);
