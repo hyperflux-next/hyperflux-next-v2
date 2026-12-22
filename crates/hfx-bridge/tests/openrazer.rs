@@ -342,26 +342,33 @@ fn timeout_recycles_device() {
     assert_eq!(again.phys(), mouse.phys());
 }
 
+/// OpenRazer's write of a DPI, as its daemon restores the saved one.
+fn dpi(x: u8) -> Report {
+    report::build(0x1f, 0x04, 0x05, &[1, 0, x, 0, x, 0, 0])
+}
+
 /// The mouse's virtual device in a rig that holds new ones for `settle_ms`,
-/// asleep again as soon as it's there.
-fn short_wake(settle_ms: u64) -> (Rig, Device, Instant) {
+/// asleep again as soon as it's there and asked `first`.
+fn short_wake(settle_ms: u64, first: &Report) -> (Rig, Device, Instant) {
     let rig = Rig::with(Options {
         settle_ms,
         ..Options::default()
     });
     let (mouse, born) = (rig.device(0x00cd), Instant::now());
     rig.h.sim.set_asleep(0, Lane::Pointer, true);
-    mouse.query(1, &battery());
+    mouse.query(1, first);
     (rig, mouse, born)
 }
 
 #[test]
 fn short_wake_outlives_the_daemon() {
-    let (_rig, mouse, born) = short_wake(1_500);
-    // OpenRazer is still reading it: every request gets an answer.
+    let (_rig, mouse, born) = short_wake(1_500, &battery());
+    // The daemon is still setting it up. A failed read is fine with it, a
+    // failed write ends its thread.
     std::thread::sleep(Duration::from_millis(300));
     mouse.send(&uhid::kernel_set(3, &battery()));
     assert_eq!(mouse.recv(500), set_reply(3, uhid::EIO));
+    assert_eq!(mouse.query(4, &dpi(8))[0], 2);
     assert_eq!(mouse.recv(4000), Some(Written::Destroy));
     let lived = born.elapsed();
     assert!(lived > Duration::from_millis(1_300), "gone after {lived:?}");
@@ -369,20 +376,30 @@ fn short_wake_outlives_the_daemon() {
 
 #[test]
 fn back_before_it_was_removed() {
-    let (rig, mouse, _) = short_wake(20_000);
+    let (rig, mouse, _) = short_wake(20_000, &dpi(8));
     std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(mouse.query(3, &dpi(9))[0], 2);
+    let written = || -> Vec<u8> {
+        let sent = rig.h.sim.requests(0, Lane::Pointer);
+        let dpis = sent.iter().filter(|r| r[6..8] == [0x04, 0x05]);
+        dpis.map(|r| r[10]).collect()
+    };
+    assert_eq!(written(), [8], "nothing more goes to a sleeping mouse");
     rig.h.sim.set_asleep(0, Lane::Pointer, false);
     rig.h.sim.activity(0, Lane::Pointer);
     let mut c = rig.h.client(&[]);
     paired(&mut c, Lane::Pointer, 0x00cd, |d| {
         d.openrazer.as_ref().unwrap().state == OpenRazerState::Live
     });
-    assert_eq!(mouse.query(5, &battery())[0], 2, "the same device again");
+    // The same device again, and the writes it slept through, in order.
+    common::wait_for(2, || written() == [8, 8, 9]);
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(mouse.query(5, &battery())[0], 2);
 }
 
 #[test]
 fn cable_ends_the_hold() {
-    let (rig, mouse, _) = short_wake(20_000);
+    let (rig, mouse, _) = short_wake(20_000, &battery());
     let wired = wired_control(&rig.drivers().join("razermouse/0003:1532:00CC.0007"));
     assert!(wired.exists());
     rig.uevent("add");

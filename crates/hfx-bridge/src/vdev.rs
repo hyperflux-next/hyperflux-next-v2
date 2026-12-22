@@ -21,6 +21,7 @@ use hfx_proto::messages::OpenRazerState;
 use hfx_proto::openrazer::{Contract, Uncertainty, envelope, parse_envelope};
 use hfx_proto::report::{self, REPORT_LEN, Report};
 use sha2::{Digest, Sha256};
+use std::collections::VecDeque;
 
 pub const SERIAL_GAP_MS: u64 = 250;
 pub const START_TIMEOUT_MS: u64 = 10_000;
@@ -33,11 +34,16 @@ pub const MAX_RECOVERIES: u8 = 3;
 pub const QUERY_ATTEMPTS: u8 = 5;
 pub const TEARDOWN_DEADLINE_MS: u64 = 5_000;
 /// How long a new device stays, whatever becomes of its route. OpenRazer's
-/// daemon looks at one 2 s after it appears and reads it for another second.
-/// One that goes in that time ends the thread that adds devices, and the
-/// daemon lists nothing new until it's restarted (seen with 3.12.4 and a
-/// mouse that woke for two seconds).
+/// daemon turns to one 2 s after it appears and spends about a second reading
+/// it and writing its saved settings. If the device goes in that time, or a
+/// write fails, the thread that adds devices ends, and the daemon lists
+/// nothing new until it's restarted (seen with 3.12.4 and a mouse that woke
+/// for two seconds). So a write that finds a new device asleep is kept, and
+/// sent once the device is back. If it doesn't come back in time, the daemon
+/// writes the settings again when it does.
 pub const SETTLE_MS: u64 = 10_000;
+/// Between tries to send a kept write while an app has the device.
+const KEPT_RETRY_MS: u64 = 100;
 pub const QUIET_BEFORE_DESTROY_MS: u64 = 200;
 /// How long a 0x04 answer waits for OpenRazer's GET before recycling anyway.
 pub const RECYCLE_WAIT_MS: u64 = 2_000;
@@ -375,7 +381,9 @@ impl VirtualDevice {
             Phase::Idle { at, .. } => Some(*at),
             Phase::Blocked { until } => Some(*until),
             Phase::Live(live) if !live.started => Some(live.created + START_TIMEOUT_MS),
-            Phase::Live(live) => live.recycle_at.or(live.doubt.map(|t| t + DOUBT_MS)),
+            Phase::Live(live) => (live.recycle_at)
+                .or(live.doubt.map(|t| t + DOUBT_MS))
+                .or(live.kept_at),
             Phase::Reading { .. } | Phase::Cable => None,
         }
     }
@@ -388,6 +396,8 @@ pub struct SetState {
     pub copies: &'static [u8],
     /// The saved write's answer, kept while its copies are out.
     pub answer: Option<Report>,
+    /// A kept write on its way. The driver has its answer already.
+    pub kept: bool,
 }
 
 /// A UHID device the keeper made.
@@ -398,6 +408,14 @@ pub struct Live {
     pub label: String,
     pub contract: Contract,
     pub created: u64,
+    /// Until then a write that finds the device asleep is kept.
+    pub settled: u64,
+    pub kept: VecDeque<Report>,
+    /// When to try a kept write again that couldn't go out.
+    pub kept_at: Option<u64>,
+    /// A query found the device asleep. The daemon may have made up a serial
+    /// for it, so when the device is back it gets a new one.
+    pub query_failed: bool,
     pub started: bool,
     pub stopped: bool,
     pub bad_start: bool,
@@ -464,14 +482,26 @@ fn with_storage(request: &Report, storage: u8) -> Report {
     copy
 }
 
+/// Keeps a write for later. Returns the answer a device gives to one.
+fn keep(kept: &mut VecDeque<Report>, request: Report) -> Report {
+    kept.push_back(request);
+    let mut answer = request;
+    answer[report::STATUS] = report::STATUS_SUCCESS;
+    answer
+}
+
 impl Live {
     #[must_use]
-    pub fn new(id: u64, label: String, contract: Contract, now: u64) -> Self {
+    pub fn new(id: u64, label: String, contract: Contract, now: u64, settle_ms: u64) -> Self {
         Self {
             id,
             label,
             contract,
             created: now,
+            settled: now + settle_ms,
+            kept: VecDeque::new(),
+            kept_at: None,
+            query_failed: false,
             started: false,
             stopped: false,
             bad_start: false,
@@ -518,16 +548,30 @@ impl Live {
 
     /// A SET, admitted against `entry`'s command list when there is one.
     /// Returns the report to exchange.
-    pub fn set(&mut self, id: u32, request: Report, entry: Option<&Device>) -> Option<Report> {
+    pub fn set(
+        &mut self,
+        id: u32,
+        request: Report,
+        entry: Option<&Device>,
+        now: u64,
+    ) -> Option<Report> {
         let check = entry.map(|entry| devices::check_command(entry, &request));
         if check == Some(Err(CommandRefusal::NotListed)) {
             self.refused = Some(request);
         }
-        let admitted = check.is_some_and(|c| c.is_ok())
-            && self.started
-            && self.set.is_none()
-            && self.recycle_at.is_none();
+        let listed = check.is_some_and(|c| c.is_ok()) && self.started;
+        // Kept writes stay in order, so one behind them waits too.
+        let behind = !self.kept.is_empty() || self.set.as_ref().is_some_and(|s| s.kept);
+        let query = report::is_query(&request);
+        if listed && !query && now < self.settled && (behind || self.recycle_at.is_some()) {
+            self.replies.push((id, 0, None));
+            self.response = device_mode(&mut self.mode, &request)
+                .or_else(|| Some(keep(&mut self.kept, request)));
+            return None;
+        }
+        let admitted = listed && self.set.is_none() && self.recycle_at.is_none();
         if !admitted {
+            self.query_failed |= query;
             self.replies.push((id, uhid::EIO, None));
             return None;
         }
@@ -538,6 +582,11 @@ impl Live {
         if self.response.is_some() {
             return None;
         }
+        self.send(request, entry, false);
+        Some(request)
+    }
+
+    fn send(&mut self, request: Report, entry: Option<&Device>, kept: bool) {
         let onboard = entry
             .and_then(|e| e.openrazer.as_ref())
             .is_some_and(|o| o.onboard_lighting);
@@ -551,7 +600,19 @@ impl Live {
             attempts: 1,
             copies,
             answer: None,
+            kept,
         });
+    }
+
+    /// The next kept write to send, if the device is back to take it.
+    pub fn next_kept(&mut self, entry: &Device, now: u64) -> Option<Report> {
+        let ready = self.set.is_none()
+            && self.recycle_at.is_none()
+            && self.doubt.is_none()
+            && self.kept_at.is_none_or(|at| at <= now);
+        let request = ready.then(|| self.kept.pop_front()).flatten()?;
+        self.kept_at = None;
+        self.send(request, Some(entry), true);
         Some(request)
     }
 
@@ -584,14 +645,22 @@ impl Live {
         let response = match result {
             SetResult::Matched(response) => {
                 let asleep = response[report::STATUS] == report::STATUS_TIMEOUT;
+                let query = report::is_query(&request);
+                self.query_failed |= asleep && query;
                 if asleep && doubt {
                     self.doubt = self.doubt.or(Some(now));
                 } else if asleep {
                     self.recycle_at = Some(now + RECYCLE_WAIT_MS);
                 }
                 // A copy can be sent again like a query: it's the same write.
-                let again = report::is_query(&request) || set.answer.is_some();
-                if !again || decode::query_answered(&request, &response) {
+                let again = query || set.answer.is_some();
+                if asleep && !again && now < self.settled {
+                    let answer = keep(&mut self.kept, request);
+                    if set.kept {
+                        self.kept.rotate_right(1);
+                    }
+                    answer
+                } else if !again || decode::query_answered(&request, &response) {
                     response
                 } else if decode::query_retryable(&request, &response)
                     && set.attempts < QUERY_ATTEMPTS
@@ -601,6 +670,11 @@ impl Live {
                 } else {
                     envelope(Uncertainty::MayHaveBeenSent)
                 }
+            }
+            SetResult::NotSent if set.kept => {
+                self.kept.push_front(request);
+                self.kept_at = Some(now + KEPT_RETRY_MS);
+                request
             }
             SetResult::NotSent => envelope(Uncertainty::NotSent),
             SetResult::MayHaveBeenSent => envelope(Uncertainty::MayHaveBeenSent),
@@ -612,9 +686,10 @@ impl Live {
             return Some(copy);
         }
         // OpenRazer asked for the saved write, so that's the answer it gets.
-        let response = set.answer.take().unwrap_or(response);
-        self.set = None;
+        let set = self.set.take()?;
+        let response = set.answer.unwrap_or(response);
         match self.get.take() {
+            _ if set.kept => {}
             Some(id) => {
                 self.answer(id, response);
                 self.answered(now);
@@ -648,6 +723,8 @@ pub struct Teardown {
     /// Too new to go yet (`SETTLE_MS`). A device that comes back meanwhile
     /// gets this one again.
     pub held: bool,
+    /// What it may still be asked while it's held.
+    pub entry: Option<&'static Device>,
 }
 
 #[cfg(test)]
@@ -877,7 +954,7 @@ mod tests {
     }
 
     fn live() -> Live {
-        Live::new(1, "native-1".into(), Contract::Native, 0)
+        Live::new(1, "native-1".into(), Contract::Native, 0, 0)
     }
 
     /// A SET sent once and waiting for its answer.
@@ -887,6 +964,7 @@ mod tests {
             attempts: 1,
             copies: &[],
             answer: None,
+            kept: false,
         })
     }
 
@@ -896,7 +974,7 @@ mod tests {
         let mut live = live();
         live.start(0);
         let set = report::build(0x9f, 0x00, 0x04, &[0x03, 0x00]);
-        assert_eq!(live.set(1, set, Some(entry)), None);
+        assert_eq!(live.set(1, set, Some(entry), 0), None);
         live.get(2, 0);
         let [(1, 0, None), (2, 0, Some(data))] = live.replies[..] else {
             panic!("{:?}", live.replies)
@@ -904,7 +982,7 @@ mod tests {
         assert_eq!(data[0], 2);
         live.replies.clear();
         let get = report::build(0x9f, 0x00, 0x84, &[0, 0]);
-        assert_eq!(live.set(3, get, Some(entry)), None);
+        assert_eq!(live.set(3, get, Some(entry), 0), None);
         live.get(4, 0);
         let Some((4, 0, Some(data))) = live.replies.pop() else {
             panic!()
@@ -913,11 +991,11 @@ mod tests {
         assert_eq!(data[88], report::checksum(&data));
         // Mode 1 is refused and never reaches the store.
         let bad = report::build(0x9f, 0x00, 0x04, &[0x01, 0x00]);
-        live.set(5, bad, Some(entry));
+        live.set(5, bad, Some(entry), 0);
         assert_eq!(live.replies.pop(), Some((5, uhid::EIO, None)));
         assert_eq!(live.mode, [3, 0]);
         // Nor does anything while the device is on its way out.
-        assert_eq!(live.set(6, get, None), None);
+        assert_eq!(live.set(6, get, None, 0), None);
         assert_eq!(live.replies.pop(), Some((6, uhid::EIO, None)));
     }
 
@@ -953,7 +1031,7 @@ mod tests {
 
     #[test]
     fn virtual_gets_fail_instead() {
-        let mut live = Live::new(1, "native-1".into(), Contract::Virtual, 0);
+        let mut live = Live::new(1, "native-1".into(), Contract::Virtual, 0, 0);
         let request = report::build(0x1f, 0x07, 0x80, &[0, 0]);
         live.started = true;
         // Waiting in the kernel, and kept for a later GET.
@@ -996,7 +1074,7 @@ mod tests {
     fn sent(live: &mut Live, request: Report) -> Report {
         let keyboard = devices::device(0x0296);
         live.started = true;
-        let out = live.set(1, request, keyboard).unwrap();
+        let out = live.set(1, request, keyboard, 0).unwrap();
         live.replies.clear();
         out
     }
@@ -1050,7 +1128,7 @@ mod tests {
         let mut live_three = live();
         live_three.started = true;
         let plain = devices::device(0x02ba);
-        assert_eq!(live_three.set(1, red, plain), Some(red));
+        assert_eq!(live_three.set(1, red, plain, 0), Some(red));
         let done = live_three.exchanged(SetResult::Matched(answered(&red)), 0, false);
         assert_eq!(done, None);
     }

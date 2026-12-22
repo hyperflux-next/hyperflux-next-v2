@@ -1443,9 +1443,25 @@ impl Bridge {
             self.step_vdev(key, lane, v);
             if let Some(d) = self.lane_device(key, lane, Some(pid)) {
                 d.vdev = vdev;
+                self.send_kept(key, lane);
             } else {
                 self.drop_vdev(vdev);
             }
+        }
+    }
+
+    /// Sends a write kept from when the device was asleep (`vdev::SETTLE_MS`).
+    fn send_kept(&mut self, key: u64, lane: Lane) {
+        let now = self.now;
+        let vdev = self
+            .lane_device(key, lane, None)
+            .and_then(|d| d.vdev.as_mut());
+        if let Some(v) = vdev
+            && let Phase::Live(live) = &mut v.phase
+            && let Some(request) = live.next_kept(v.entry, now)
+        {
+            let id = live.id;
+            self.uhid_send(key, lane, id, request);
         }
     }
 
@@ -1510,16 +1526,16 @@ impl Bridge {
                 if let Some(why) = why {
                     let live = v.take_live(Phase::Blocked { until: 0 }).expect("live");
                     v.block(now, why);
-                    self.start_teardown(live, false);
+                    self.start_teardown(live, None);
                 } else if live.stopped {
                     v.recoveries += 1;
                     let live = v.take_live(Phase::Blocked { until: 0 }).expect("live");
                     v.fail(now, "the driver let go of the device (UHID_STOP)");
-                    self.start_teardown(live, false);
+                    self.start_teardown(live, None);
                 } else if live.recycle_at.is_some_and(|t| t <= now) && live.set.is_none() {
                     let live = v.take_live(Phase::Blocked { until: 0 }).expect("live");
                     v.departed(now);
-                    self.start_teardown(live, true);
+                    self.start_teardown(live, Some(v.entry));
                 }
             }
             _ => {}
@@ -1562,9 +1578,9 @@ impl Bridge {
         if let Some(i) = self.teardowns.iter().position(|t| t.live.label == label) {
             let t = &self.teardowns[i];
             let same = t.held && t.live.contract == v.contract && v.known == Some(print);
-            if same && !t.live.stopped {
+            if same && !t.live.stopped && !t.live.query_failed {
                 let mut live = self.teardowns.swap_remove(i).live;
-                (live.recycle_at, live.doubt, live.response) = (None, None, None);
+                (live.recycle_at, live.doubt) = (None, None);
                 eprintln!("openrazer {}: back; keeping {}", v.who, v.phys());
                 v.published(print);
                 v.phase = Phase::Live(live);
@@ -1593,7 +1609,8 @@ impl Bridge {
         }
         eprintln!("openrazer {}: created {}", v.who, v.phys());
         v.published(print);
-        v.phase = Phase::Live(Box::new(Live::new(id, label, v.contract, now)));
+        let settle_ms = self.settle_ms();
+        v.phase = Phase::Live(Box::new(Live::new(id, label, v.contract, now, settle_ms)));
     }
 
     /// A HID device came or went. A wired device of a paired model takes
@@ -1611,7 +1628,7 @@ impl Bridge {
             if let Some(live) = v.cable(now, self.wired(&v).as_deref()) {
                 // OpenRazer keeps one device per serial, and the wired one
                 // has to find the place empty.
-                self.start_teardown(live, false);
+                self.start_teardown(live, None);
             }
             if matches!(v.phase, Phase::Cable) {
                 self.release_held(|label| label == v.label);
@@ -1640,31 +1657,41 @@ impl Bridge {
         if let Some(mut v) = v
             && let Some(live) = v.take_live(Phase::Blocked { until: 0 })
         {
-            self.start_teardown(live, true);
+            self.start_teardown(live, Some(v.entry));
         }
     }
 
     /// The keeper unbinds the driver from the device before it destroys it,
     /// and a GET the driver is still waiting on gets its answer instead of
     /// EIO. Until the keeper reports it gone, we answer its requests here.
-    /// With `settle`, a new device stays until OpenRazer is done with it.
-    fn start_teardown(&mut self, live: Box<Live>, settle: bool) {
+    /// With `settle`, its catalog entry, a new device stays until OpenRazer
+    /// is done with it.
+    fn start_teardown(
+        &mut self,
+        mut live: Box<Live>,
+        settle: Option<&'static hfx_proto::devices::Device>,
+    ) {
         // Without a keeper, or once the keeper has ended it, the device has
         // gone already, and nothing would tell us when its teardown is over.
         if self.keeper.ready && live.ended.is_none() {
-            let settle_ms = self.openrazer.as_ref().map_or(0, |o| o.env.settle_ms);
-            let settled = live.created + settle_ms;
-            let held = settle && self.stopping.is_none() && settled > self.now;
-            if !held {
+            let entry = settle.filter(|_| self.stopping.is_none() && live.settled > self.now);
+            let (held, mut started) = (entry.is_some(), self.now);
+            if held {
+                (started, live.recycle_at) = (live.settled, Some(live.settled));
+            } else {
                 self.keeper.send(&ToKeeper::Destroy { device: live.id });
             }
-            let started = if held { settled } else { self.now };
             self.teardowns.push(Teardown {
                 live,
                 started,
                 held,
+                entry,
             });
         }
+    }
+
+    fn settle_ms(&self) -> u64 {
+        self.openrazer.as_ref().map_or(0, |o| o.env.settle_ms)
     }
 
     /// Lets go of the devices held for OpenRazer whose label `which` picks.
@@ -1672,7 +1699,7 @@ impl Bridge {
         for t in self.teardowns.iter_mut().filter(|t| t.held) {
             if which(&t.live.label) {
                 self.keeper.send(&ToKeeper::Destroy { device: t.live.id });
-                (t.started, t.held) = (self.now, false);
+                (t.started, t.held, t.entry) = (self.now, false, None);
             }
         }
     }
@@ -1701,7 +1728,7 @@ impl Bridge {
             Some(found) => found,
             None => {
                 let t = self.teardowns.iter_mut().find(|t| t.live.id == id)?;
-                (t.live.as_mut(), None, None)
+                (t.live.as_mut(), t.entry, None)
             }
         };
         let result = f(live, entry);
@@ -1842,7 +1869,7 @@ impl Bridge {
             FromKeeper::Request { device, id, set } => {
                 let served = self.with_live(device, |live, entry| {
                     let request = match set {
-                        Some(report) => live.set(id, *report.bytes(), entry),
+                        Some(report) => live.set(id, *report.bytes(), entry, now),
                         None => {
                             live.get(id, now);
                             None
@@ -2014,7 +2041,7 @@ impl Bridge {
         for t in self.teardowns.iter_mut().filter(|t| t.held) {
             if t.started <= now {
                 self.keeper.send(&ToKeeper::Destroy { device: t.live.id });
-                t.held = false;
+                (t.held, t.entry) = (false, None);
             }
         }
         for _ in 0..8 {

@@ -1022,12 +1022,16 @@ subsystem `drivers`). Each qualified, available route of a device with an
   bridge first asks 07/80 itself, and recycles when that gets 0x04 too, or
   when the lane shows no life for 10 s. Any life keeps the device.
 - A device stays for its first 10 s, even when its route goes or it answers
-  0x04 in that time. The bridge answers its requests with EIO until then. If
-  the same unit is back before the 10 s are up, it gets the device it had.
-  The daemon (3.12.4 and 3.12.5) takes about 3 s over a new device. When one
-  goes in the middle of that, the thread that adds devices dies, and nothing
-  new is listed until the daemon is restarted. A cable is the exception:
-  the receiver's copy makes way for the wired device at once.
+  0x04 in that time. The daemon (3.12.4 and 3.12.5) takes about 3 s to read
+  a new device and write its saved settings. If the device goes meanwhile,
+  or one of the writes fails, the thread that adds devices dies, and
+  nothing new is listed until the daemon is restarted. So queries fail
+  with EIO until the 10 s are up, but writes are kept and answered with
+  success. When the same unit is back in time it gets the device it had, and
+  then the kept writes in order. After a failed query it gets a new one, as
+  the daemon may have made up a serial. If it stays away, the daemon writes
+  the settings again when it returns. A cable is the exception: the
+  receiver's copy makes way for the wired device at once.
 - A route that backs off because its device answered 0x04 tries again at the
   lane's next evidence, without waiting out the backoff. The 250 ms between
   the two serial reads still holds where two are needed.
