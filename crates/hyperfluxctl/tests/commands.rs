@@ -241,6 +241,37 @@ fn watch_prints_changed_lines() {
     assert_eq!(log[1..], ["snapshot", "wait", "snapshot"]);
 }
 
+/// Takes `lines` lines, then fails like a pipe nobody reads or a full disk.
+struct Closing(usize, std::io::ErrorKind);
+
+impl std::io::Write for Closing {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let lines = bytes.iter().filter(|b| **b == b'\n').count();
+        self.0 = self.0.checked_sub(lines).ok_or(self.1)?;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn watch_ends_with_its_reader() {
+    use std::io::ErrorKind::{BrokenPipe, StorageFull};
+    for (kind, quiet) in [(BrokenPipe, true), (StorageFull, false)] {
+        let setup = Setup::new(Script::default());
+        let mut ctx = hyperfluxctl::Context {
+            out: &mut Closing(1, kind),
+            system: &setup.system,
+            prompt: &mut ScriptedPrompt::new(false, &[]),
+        };
+        let socket = Some(setup.bridge.socket.as_path());
+        let failure = hyperfluxctl::commands::watch(&mut ctx, socket, false, None).unwrap_err();
+        assert_eq!((failure.quiet, failure.exit), (quiet, 1));
+    }
+}
+
 /// The fixture snapshot with the keyboard awake as well.
 fn both_online() -> Script {
     let mut snapshot = common::snapshot();

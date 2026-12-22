@@ -258,7 +258,8 @@ fn follow(
 }
 
 /// # Errors
-/// When the bridge cannot be reached at the start.
+/// When the bridge cannot be reached at the start, or when nothing takes
+/// the output any more.
 pub fn watch(
     ctx: &mut Context<'_>,
     socket: Option<&Path>,
@@ -270,7 +271,7 @@ pub fn watch(
     loop {
         match follow(&mut client, ctx, &mut seen, json, limit) {
             Ok(()) => return Ok(EXIT_OK),
-            Err(failure) if limit.is_some() => return Err(failure),
+            Err(failure) if limit.is_some() || failure.output => return Err(failure),
             Err(failure) => eprintln!("hyperfluxctl: {}; reconnecting", failure.message),
         }
         // A crashed bridge is back within seconds; keep watching then.
