@@ -3,7 +3,9 @@ set -e
 
 if [ "$1" = configure ]; then
     systemd-sysusers hyperflux-next.conf
+    # debhelper reloads systemd only for units it starts or restarts.
     if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload || true
         udevadm control --reload || true
     fi
 fi

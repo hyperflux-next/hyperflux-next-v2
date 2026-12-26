@@ -84,13 +84,20 @@ pub fn parse_uevent(message: &[u8]) -> Option<Uevent> {
 pub fn read_uevents(fd: BorrowedFd<'_>) -> Vec<Uevent> {
     let mut events = Vec::new();
     let mut buffer = vec![0_u8; 8192];
-    while let Ok(n) = rustix::io::read(fd, &mut buffer) {
-        if n == 0 {
-            break;
+    loop {
+        match rustix::io::read(fd, &mut buffer) {
+            // The kernel dropped some, and any of them could have mattered.
+            Err(rustix::io::Errno::NOBUFS) => {
+                events.extend(["drivers", "hid"].map(|subsystem| Uevent {
+                    action: "change".into(),
+                    subsystem: subsystem.into(),
+                    driver: None,
+                }));
+            }
+            Err(_) | Ok(0) => return events,
+            Ok(n) => events.extend(parse_uevent(&buffer[..n])),
         }
-        events.extend(parse_uevent(&buffer[..n]));
     }
-    events
 }
 
 /// What the bridge needs from the system for the virtual OpenRazer devices.
@@ -100,6 +107,9 @@ pub struct OpenRazerEnv {
     /// Readable when uevents are queued: the netlink socket, or a datagram
     /// socket in tests.
     pub uevents: Option<OwnedFd>,
+    /// How long a new virtual device stays at least: `vdev::SETTLE_MS`,
+    /// less in tests.
+    pub settle_ms: u64,
 }
 
 impl OpenRazerEnv {
@@ -114,6 +124,7 @@ impl OpenRazerEnv {
                     eprintln!("no uevent socket ({e}); wired devices and driver loads go unnoticed")
                 })
                 .ok(),
+            settle_ms: crate::vdev::SETTLE_MS,
         }
     }
 

@@ -177,7 +177,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Every signature on the live site
+        # Without Microsoft's repository, as in ci.yml.
         run: |
+          sudo rm -f $(grep -ls packages.microsoft.com /etc/apt/sources.list.d/*)
+          sudo apt-get update -qq
           sudo apt-get install -y -qq rpm >/dev/null
           git clone -q --depth 1 --branch gh-pages "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" live
           scripts/repo-verify.sh live

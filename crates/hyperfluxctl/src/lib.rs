@@ -80,6 +80,8 @@ pub struct Failure {
     pub message: String,
     /// Print the hint about --help.
     pub usage: bool,
+    /// Writing the output failed, and so would another try.
+    pub output: bool,
     /// Stdout went away (`| head`); nothing worth saying.
     pub quiet: bool,
     pub exit: i32,
@@ -91,6 +93,7 @@ impl Failure {
         Self {
             message: message.into(),
             usage: false,
+            output: false,
             quiet: false,
             exit: EXIT_FAILURE,
         }
@@ -100,6 +103,7 @@ impl Failure {
 impl From<io::Error> for Failure {
     fn from(error: io::Error) -> Self {
         Self {
+            output: true,
             quiet: error.kind() == io::ErrorKind::BrokenPipe,
             ..Self::new(format!("output failed: {error}"))
         }

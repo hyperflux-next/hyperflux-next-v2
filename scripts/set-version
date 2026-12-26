@@ -4,9 +4,10 @@
 
 Sets the product version everywhere it's written down: the workspace
 Cargo.toml and Cargo.lock, the OpenRGB plugin, both SDKs, the three
-package recipes, the man page and the bug report form. It also adds Debian and RPM changelog entries and an
-empty CHANGELOG.md section for the release notes. tests/test_versions.py
-checks that all these places agree."""
+package recipes, the man page and the bug report form. It also adds a
+Debian changelog entry, writes the RPM one and adds an empty CHANGELOG.md
+section for the release notes. tests/test_versions.py checks that all
+these places agree."""
 
 import email.utils
 import re
@@ -59,8 +60,9 @@ def main(argv):
     spec = root / "packaging/rpm/hyperflux-next-v2.spec"
     entry = f"* {time.strftime('%a %b %d %Y', time.gmtime(now))} {PACKAGER} - {version}-1\n"
     if f" - {version}-1\n" not in spec.read_text():
+        # Only the newest entry stays. CHANGELOG.md has what changed.
         rewrite(spec, lambda t: re.sub(r"(?m)^Release:.*", "Release:        1%{?dist}", t)
-                .replace("%changelog\n", f"%changelog\n{entry}- HyperFlux Next V2 {version}\n\n", 1))
+                .partition("%changelog\n")[0] + f"%changelog\n{entry}- HyperFlux Next V2 {version}\n")
 
     changelog = root / "CHANGELOG.md"
     text = changelog.read_text()

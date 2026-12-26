@@ -28,6 +28,8 @@ LABEL="hyperflux_next_openrazer_keys_link"
 TAG+="uaccess"
 # BlackWidow V3 Pro
 SYMLINK+="input/by-id/hyperflux-next-$env{ID_PATH_TAG}-Razer_Razer_BlackWidow_V3_Pro-if01-event-kbd"
+# BlackWidow V3 Mini HyperSpeed
+SYMLINK+="input/by-id/hyperflux-next-$env{ID_PATH_TAG}-BlackWidow_V3_Mini_000000000000-if01-event-mouse"
 # DeathStalker V2 Pro
 SYMLINK+="input/by-id/hyperflux-next-$env{ID_PATH_TAG}-DSV2_Pro_000000000000-event-kbd"
 # DeathStalker V2 Pro TKL

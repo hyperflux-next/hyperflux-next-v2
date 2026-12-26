@@ -18,6 +18,7 @@
 #include <QCoreApplication>
 #include <QObject>
 
+#include <future>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -50,12 +51,6 @@ std::unique_ptr<RGBController> make_controller(RouteSession& session, const Rout
     const std::string location = "hyperflux-next/native/" + route.receiver_id + "/" + route.device_id;
     auto* razer = new RazerController(session.hid(), nullptr, location.c_str(), route.product_id, device->name);
     return std::make_unique<RGBController_Razer>(razer);
-}
-
-std::string trimmed(const std::string& text)
-{
-    const auto first = text.find_first_not_of(" \t\r\n");
-    return first == std::string::npos ? std::string() : text.substr(first, text.find_last_not_of(" \t\r\n") - first + 1);
 }
 
 // Serials of the Razer devices OpenRGB drives itself over HID, with the
@@ -132,15 +127,18 @@ public:
             return;
         api_ = api;
         set_log_target(api);
-        mirrors_ = std::make_unique<MirrorSet>(*api);
         page_->input = PageInput {};
         page_->input.loaded = true;
         reported_ = false;
         // Updates are applied on the GUI thread, where OpenRGB wants its
         // device list changed. Deleting the inbox drops any still queued.
-        inbox_ = new QObject();
-        inbox_->moveToThread(QCoreApplication::instance()->thread());
-        QObject* inbox = inbox_;
+        auto* inbox = new QObject();
+        inbox->moveToThread(QCoreApplication::instance()->thread());
+        {
+            std::lock_guard lock(mutex_);
+            mirrors_ = std::make_unique<MirrorSet>(*api);
+            inbox_ = inbox;
+        }
         DiscoveryConfig config;
         config.make_controller = make_controller;
         discovery_ = std::make_unique<Discovery>(
@@ -175,15 +173,15 @@ public:
         discovery_.reset(); // joined: nothing is posted after this
         QObject* inbox = nullptr;
         {
-            std::lock_guard lock(inbox_mutex_);
+            std::lock_guard lock(mutex_);
             inbox = std::exchange(inbox_, nullptr);
         }
         delete inbox;
-        for(auto& [key, route] : routes_)
-            if(route.shown)
-                mirrors_->remove(*route.controller->controller);
-        routes_.clear();
-        mirrors_.reset();
+        close_routes();
+        {
+            std::lock_guard lock(mutex_);
+            mirrors_.reset();
+        }
         page_->input.stopped = true;
         emit changed();
         set_log_target(nullptr);
@@ -191,8 +189,21 @@ public:
     }
 
     void OnProfileAboutToLoad() override {}
-    void OnProfileLoad(nlohmann::json) override {}
-    nlohmann::json OnProfileSave() override { return {}; }
+
+    // OpenRGB loads the profile for its own start, or for a resume, right
+    // after the plugin, before the plugin has any device to show.
+    void OnProfileLoad(nlohmann::json states) override
+    {
+        std::lock_guard lock(mutex_);
+        if(mirrors_ != nullptr)
+            mirrors_->load(states);
+    }
+
+    nlohmann::json OnProfileSave() override
+    {
+        std::lock_guard lock(mutex_);
+        return mirrors_ != nullptr ? mirrors_->save() : nlohmann::json();
+    }
 
     unsigned char* OnSDKCommand(unsigned int, unsigned char*, unsigned int* size) override
     {
@@ -209,7 +220,7 @@ public:
     {
         if(reason != RESOURCEMANAGER_UPDATE_REASON_DETECTION_COMPLETE)
             return;
-        std::lock_guard lock(inbox_mutex_);
+        std::lock_guard lock(mutex_);
         if(inbox_ != nullptr)
             QMetaObject::invokeMethod(inbox_, [this] { reconcile(); }, Qt::QueuedConnection);
     }
@@ -228,6 +239,29 @@ private:
     {
         PageInput input;
     };
+
+    // Whatever was set last (a suspend profile, say) still goes out. But a
+    // bridge that has stopped answering mustn't keep OpenRGB from closing.
+    void close_routes()
+    {
+        std::promise<void> closed;
+        auto cut_off = std::async(std::launch::async,
+                                  [this, done = closed.get_future()]
+                                  {
+                                      if(done.wait_for(std::chrono::seconds(1)) == std::future_status::timeout)
+                                          for(auto& [key, route] : routes_)
+                                              route.controller->session->interrupt();
+                                  });
+        for(auto& [key, route] : routes_)
+        {
+            if(route.shown)
+                mirrors_->remove(*route.controller->controller);
+            route.controller->controller.reset(); // joins its threads
+        }
+        closed.set_value();
+        cut_off.wait();
+        routes_.clear();
+    }
 
     void apply(DiscoveryUpdate& update)
     {
@@ -290,10 +324,12 @@ private:
     OpenRGBPluginAPIInterface* api_ = nullptr;
     bool reported_ = false;
     std::shared_ptr<PageSource> page_ = std::make_shared<PageSource>();
-    std::unique_ptr<MirrorSet> mirrors_;
     std::map<std::string, Shown> routes_;
     std::unique_ptr<Discovery> discovery_;
-    std::mutex inbox_mutex_;
+    // OpenRGB calls the profile functions and ResourceManagerUpdated on its
+    // other threads too. The mutex covers the two pointers they start from.
+    std::mutex mutex_;
+    std::unique_ptr<MirrorSet> mirrors_;
     QObject* inbox_ = nullptr;
 };
 

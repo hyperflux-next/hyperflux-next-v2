@@ -9,6 +9,13 @@
 
 namespace hyperflux::openrgb
 {
+namespace
+{
+
+// A reply's status byte when the device is asleep or switched off.
+constexpr std::uint8_t status_no_answer = 0x04;
+
+} // namespace
 
 RouteSession::RouteSession(Connect connect, std::string route_token)
     : connect_(std::move(connect)), token_(std::move(route_token))
@@ -61,19 +68,15 @@ std::optional<Report> RouteSession::exchange(const Report& request)
                 lease_.reset();
             }
         }
-        if(!lease_)
-        {
-            const auto lease = client_->acquire_lease(token_, lease_term);
-            if(!lease.granted)
-                return std::nullopt; // OpenRazer or a battery query has the device right now
-            lease_ = lease.granted->id;
-            renew_at_ = now + lease_term / 2;
-        }
+        if(!lease_ && !take_lease())
+            return std::nullopt;
         const auto result = client_->transact(*lease_, token_, request, send_budget);
         if(result.outcome == Outcome::Matched)
         {
             release_at_ = Clock::now() + idle_release;
             wake_.notify_all();
+            if(result.response[0] == status_no_answer)
+                asleep_ = true;
             return result.response;
         }
         release();
@@ -88,6 +91,32 @@ std::optional<Report> RouteSession::exchange(const Report& request)
             drop_connection();
     }
     return std::nullopt;
+}
+
+// Called with mutex_ held.
+bool RouteSession::take_lease()
+{
+    const auto started = Clock::now();
+    const auto give_up = started < no_wait_before_ ? started : started + busy_wait;
+    for(;;)
+    {
+        const auto lease = client_->acquire_lease(token_, lease_term);
+        const auto now = Clock::now();
+        if(lease.granted)
+        {
+            lease_ = lease.granted->id;
+            renew_at_ = now + lease_term / 2;
+            no_wait_before_ = {};
+            return true;
+        }
+        if(interrupted_ || now >= give_up)
+        {
+            if(give_up != started)
+                no_wait_before_ = now + busy_pause;
+            return false;
+        }
+        std::this_thread::sleep_for(busy_retry);
+    }
 }
 
 void RouteSession::interrupt() noexcept

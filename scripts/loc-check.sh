@@ -13,10 +13,10 @@ cd "$(dirname "$0")/.."
 # ARCHITECTURE.md, section 6, lists the same budgets.
 # Raise one only with the change that needs it, after trimming what can go.
 declare -A budget=(
-    [hfx-proto]=5000 [hfx-bridge]=17000 [hyperfluxctl]=9000
-    [openrgb-plugin+cpp-sdk]=6000 [python-sdk]=600 [scripts+packaging]=2400
+    [hfx-proto]=5000 [hfx-bridge]=17500 [hyperfluxctl]=9500
+    [openrgb-plugin+cpp-sdk]=6000 [python-sdk]=600 [scripts+packaging]=2500
 )
-total_budget=40000
+total_budget=42000
 declare -A lines
 
 part() {

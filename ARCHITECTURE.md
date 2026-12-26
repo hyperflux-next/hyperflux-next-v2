@@ -62,7 +62,7 @@ There are four packages:
   as a DKMS tree, with OpenRazer's own udev rules.
 - `hyperflux-next-v2-full` (Full): the OpenRazer access and key-link rules,
   the OpenRazer modules in modules-load.d, and `full.json`. It depends on
-  the other two, and on Arch and Debian on the plugin package as well.
+  the other two, and on Arch on the plugin package as well.
 - `hyperflux-next-v2-openrgb-plugin`: the OpenRGB plugin and the nlohmann
   json notice. Depends on Core.
 
@@ -71,17 +71,17 @@ The plugin package is built for a different OpenRGB on each distribution:
 | Distribution | Built for | Relation to OpenRGB | Full |
 | --- | --- | --- | --- |
 | Arch | Arch's OpenRGB 1.1, Qt 6 | optional | depends on it |
-| Debian | Debian's OpenRGB 1.0, Qt 5 | depends on `openrgb (>= 1.0), (<< 1.1~)` | depends on it |
+| Debian | Debian's OpenRGB 1.0, Qt 5 | depends on `openrgb (>= 1.0), (<< 1.1~)` | recommends it |
 | Ubuntu | openrgb.org's 1.1 Trixie package, Qt 6 | depends on `openrgb (>= 1.1), (<< 1.2~)` | recommends it |
 | Fedora | openrgb.org's 1.1 Fedora 44 package (on 44 and 45), Qt 6 | requires `openrgb >= 1.1` and `< 1.2~` | recommends it |
 | openSUSE | not built | | |
 
 On Ubuntu and Debian, `debian/rules` asks apt which OpenRGB the release
-has and builds for it. That's a 1.0 with Qt 5 or a 1.1 with Qt 6, which
-Full then depends on, or openrgb.org's 1.1 where the release's own is
-older.
-Any other OpenRGB stops the build until `integrations/openrgb/PIN` has a
-tree for it. The weekly build on Debian unstable meets a new one first.
+has and builds for it. That's a 1.0 with Qt 5 or a 1.1 with Qt 6, or
+openrgb.org's 1.1 where the release's own is older. Ubuntu 27.04 has Debian's
+1.0 and gets the same build as Debian. Any other OpenRGB stops the build
+until `integrations/openrgb/PIN` has a tree for it. The weekly build on
+Debian unstable meets a new one first.
 
 The openrgb.org packages link the distribution's own Qt 6. That's why a
 plugin built against that Qt loads in them but not in their Flatpak (KDE
@@ -206,6 +206,12 @@ The exchange thread makes these calls because it knows what the receiver
 answered last. A busy answer at the first read counts as too early, the
 same as needing a second read. An asleep answer counts neither way.
 
+A request more than a second after the lane's last answer is left out too.
+After a quiet minute the DeathStalker V2 Pro TKL took about 13 ms over the
+first one and 4 ms over those behind it. Where nothing but a battery query
+now and then reaches the device, every request is such a first one, and the
+wait used to climb to 8 ms and stay there.
+
 The wait has no effect on the match rules, the busy handling, the re-reads
 or the deadline. The snapshot carries it as `first_get`, with `saved_us`
 when it went on from a kept wait. `hyperfluxctl devices` shows it.
@@ -301,7 +307,16 @@ OpenRGB + plugin --/run/user/UID/hyperflux-next-bridge.sock--> hyperflux-next-pr
 ```
 
 Each report is one protocol round trip. The plugin holds a single lease for
-a whole burst (`docs/protocol.md`, "Lighting bursts").
+a whole burst (`docs/protocol.md`, "Lighting bursts"). When OpenRazer or a
+battery query has the device, it asks for the lease again for up to 100 ms,
+since OpenRGB sends a colour once and never checks that it arrived.
+
+OpenRGB reads a device's serial number and layout once, when the plugin
+makes its controller. A device that is asleep gets one when it wakes. The
+plugin keeps the mode and colours of each device by serial number and sets
+them again on the next controller, after a system sleep or a replug, say.
+They go into OpenRGB's profiles too, as the plugin's own part: OpenRGB
+applies a profile only to the devices it lists at that moment.
 
 ### Diagnosis
 
@@ -711,7 +726,8 @@ At start the bridge scans `/sys/class/hidraw` for nodes whose HID device is
 `1532:00CF`, and groups them by USB device. A receiver needs nodes for
 interfaces 0 and 1. Interface 4 is optional. A hidraw uevent triggers a
 rescan. New nodes under the same USB port mean a replug, and a new
-generation.
+generation. So does a new HID instance (the `.0001` in its sysfs name), as
+a replugged receiver often gets its old hidraw numbers back.
 
 udev sets the group a moment after a node appears, which is why an open that
 fails with `EACCES` gets another try on each later hidraw uevent, even when
@@ -739,9 +755,10 @@ The bridge's own lease holders are named `OpenRazer` (virtual devices) and
 
 ### Devices and presence
 
-A lane's identity comes from the receiver's paired slots. When those are
-silent, it comes from the pairing inventory. A passive identity report also
-works. A different product id on a lane replaces the device: the old one's
+A lane's identity comes from the receiver's paired slots. A product the
+catalog lacks goes on the lane its neighbour's kind leaves free. When the
+slots are silent, the identity comes from the pairing inventory. A passive
+identity report also works. A different product id on a lane replaces the device: the old one's
 route, lease, battery and virtual devices go, and the new one starts fresh.
 
 A status report on a lane without an identity gets a stand-in device, with
@@ -756,7 +773,9 @@ matched response with any status but 0x04. Presence follows from it:
 - `unreachable` after a keyboard identity with route byte 2. By that, the
   receiver says the keyboard is gone. The tested keyboard is the one device
   that has shown this. Any other gets a probe first, and turns `unreachable`
-  when the probe gets no answer.
+  when the probe gets no answer. The tested one often sends one more report
+  about 7 ms later, so for 50 ms only another identity report brings it
+  back.
 - `waiting` before any evidence in this generation, and after a system
   resume.
 
@@ -866,7 +885,10 @@ The bridge asks when no one else holds the device's lease, and holds it as
 meanwhile waits for the probe to finish, a few milliseconds, rather than
 failing with "not sent". Drawn lighting would lose a frame to it
 otherwise. A client asking for the lease meanwhile is still told it's
-taken. A non-matching or busy
+taken. A probe that finds a client holding the lease is put off by 2 s, then
+by 10 s. After that it goes out between the client's reports, as an app that
+draws without a pause never lets go. It waits for bench as long as that
+takes. A non-matching or busy
 answer is retried after 2 s, 10 s and 60 s. A 0x04 answer stops the probes
 until the next evidence. Probes never write.
 
@@ -894,7 +916,7 @@ status reports.
 
 For a mouse on the pointer lane, the bridge asks on its own, with the
 pointer's movement as the hint (`hfx-bridge/src/charge.rs`). That covers the
-Basilisk V3 Pro 35K and the five checked mice. The watch is tested on the
+Basilisk V3 Pro 35K and the checked mice. The watch is tested on the
 35K. There, charging cleared 4.3 s after a lift while the mouse kept moving,
 and came back at once on the mat.
 
@@ -908,8 +930,8 @@ The checks:
 - An online mouse with no charge reading or check for 60 s gets one then.
 
 A check is a battery probe, so the probe rules above apply. Those are the
-lease (an app holding the device puts the check off by the probe's 2 s
-retry), the match rules, the 2 s gap and the pause. Devices that aren't
+lease (an app holding the device puts the check off by 2 s, then 10 s),
+the match rules, the 2 s gap and the pause. Devices that aren't
 online aren't asked. A pending lift or put-down check holds back the
 once-a-minute one. Any 07/84 answer or status report counts as a reading,
 whoever asked for it.
@@ -1008,6 +1030,17 @@ subsystem `drivers`). Each qualified, available route of a device with an
   least every 2 s. That holds for the tested devices. For the others the
   bridge first asks 07/80 itself, and recycles when that gets 0x04 too, or
   when the lane shows no life for 10 s. Any life keeps the device.
+- A device stays for its first 10 s, even when its route goes or it answers
+  0x04 in that time. The daemon (3.12.4 and 3.12.5) takes about 3 s to read
+  a new device and write its saved settings. If the device goes meanwhile,
+  or one of the writes fails, the thread that adds devices dies, and
+  nothing new is listed until the daemon is restarted. So queries fail
+  with EIO until the 10 s are up, but writes are kept and answered with
+  success. When the same unit is back in time it gets the device it had, and
+  then the kept writes in order. After a failed query it gets a new one, as
+  the daemon may have made up a serial. If it stays away, the daemon writes
+  the settings again when it returns. A cable is the exception: the
+  receiver's copy makes way for the wired device at once.
 - A route that backs off because its device answered 0x04 tries again at the
   lane's next evidence, without waiting out the backoff. The 250 ms between
   the two serial reads still holds where two are needed.
@@ -1036,7 +1069,7 @@ one line per event worth reading:
 - a device changed
 - route state
 - a battery published or refused
-- virtual device state, with reason and retry (once per reason and delay)
+- virtual device state, with the reason (once per reason)
 - a command refused for not being in the device's list, at most once a
   minute per device and command
 - the keeper coming and going
@@ -1120,7 +1153,7 @@ under 1.5 MiB each. A CI size check runs on the release build
 `scripts/package.sh arch` packages them, they come to 844 KiB, 618 KiB and
 999 KiB.
 
-The project's own code should stay under 40,000 non-blank lines. That counts
+The project's own code should stay under 42,000 non-blank lines. That counts
 Rust, C++, Python, shell, make, CMake and completions, tests included.
 Patches, fixtures, vendored files and Markdown are excluded.
 `scripts/loc-check.sh` checks it in CI, per part, against the budgets below.
@@ -1157,13 +1190,13 @@ Line budgets per part:
 
 | Part | Budget |
 | --- | --- |
-| hfx-bridge | 17,000 |
-| hyperfluxctl | 9,000 |
+| hfx-bridge | 17,500 |
+| hyperfluxctl | 9,500 |
 | OpenRGB plugin + C++ SDK | 6,000 |
 | hfx-proto | 5,000 |
 | Python SDK | 600 |
-| scripts and packaging | 2,400 |
-| total | 40,000 |
+| scripts and packaging | 2,500 |
+| total | 42,000 |
 
 `scripts/loc-check.sh` counts the lines in CI. The run fails when a part
 goes over its budget, or the whole tree goes over the total. The total also
@@ -1545,7 +1578,9 @@ differing `serial_sha256` is the one thing that keeps the copy.
 
 The patched drivers publish `serial_sha256` (patch 0003). The bridge has no
 access to `device_serial`, and no need for the serial itself. Serials are
-short, so the hash isn't strong secrecy. Patch 0002 makes the drivers ask
+short, so the hash isn't strong secrecy. The bridge reads it while the
+driver's probe may still be running, so the probe sets the driver data
+before it creates any file. Patch 0002 makes the drivers ask
 `hid_is_usb()` before treating a device as USB, since uhid lets whoever can
 write `/dev/uhid` pick the bus. It's a separate patch so it can go upstream
 on its own.
@@ -1616,10 +1651,18 @@ names need no epoch. Each package takes over the names listed in section 1.
 When the RPM Core package replaces `hyperflux-next-linux`, it keeps the
 bridge enabled, because that package's `%preun` disables it.
 
-The OpenRGB plugin has its own package. Full depends on it where the
-distribution's OpenRGB loads it, and recommends it instead where the plugin
-needs OpenRGB 1.1 from openrgb.org. Nothing pulls in OpenRGB itself. The
-SDKs ship as source only, and the simulator isn't packaged.
+The OpenRGB plugin has its own package. It names the OpenRGB series it was
+built for, and when the distribution or the user moves to another one, it has
+to go until there is a new build. Full mustn't go with it, and that's why
+Full only recommends the plugin. Arch's Full depends on it: pacman leaves
+optional packages to the user, and the plugin there names no OpenRGB version.
+On Debian the plugin brings Debian's OpenRGB along. The SDKs ship as source
+only, and the simulator isn't packaged.
+
+The RPM driver package registers with DKMS in `%posttrans`. OpenRazer's own
+package has the same DKMS name, and the same version when both are at one
+OpenRazer release. When one replaces the other, the leaving package's
+`%preun` deletes that registration after the new one's `%post`.
 
 The code is GPL-2.0-only with SPDX headers. The one third-party notice,
 nlohmann json (MIT), ships with the plugin.

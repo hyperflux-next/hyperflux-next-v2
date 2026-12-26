@@ -6,6 +6,7 @@ import socket
 import struct
 import sys
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -190,6 +191,24 @@ def test_conversation():
             client.list_routes()
     thread.join(2)
     assert asked == ["hello", "snapshot", "wait", "list-routes", "snapshot"]
+
+
+@pytest.mark.parametrize("first", [2, 10])
+def test_reply_in_two_pieces(first):
+    ours, theirs = socket.socketpair()
+
+    def halves():
+        with theirs:
+            theirs.recv(4096)
+            text = fixture("snapshot-reply").replace(b'"r2"', b'"r1"', 1)
+            frame = struct.pack(">I", len(text)) + text
+            theirs.sendall(frame[:first])
+            time.sleep(0.05)
+            theirs.sendall(frame[first:])
+
+    threading.Thread(target=halves, daemon=True).start()
+    with Client(ours, timeout=2.0) as client:
+        assert client.snapshot().revision == 41
 
 
 def listening_bridge(path, answer):

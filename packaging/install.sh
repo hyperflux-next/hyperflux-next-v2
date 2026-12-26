@@ -165,12 +165,14 @@ install_rpm_ostree() {
 # Aeon, Kalpa, MicroOS. Everything happens in a new snapshot, which starts
 # at the next boot, so the units are enabled in there too. The snapshot
 # sees none of this system's files, so the checked key goes in as text.
+# --continue starts from the snapshot that boots next. An update may be
+# waiting in it, and starting from the running system would drop that.
 install_transactional() {
     say "Adding the key and the repository, and installing hyperflux-next-v2-linux"
     key=$(base64 -w0 "$tmp/key.asc")
     socket=
     [ -n "$uid" ] && [ "$uid" != 0 ] && socket="hyperflux-next-client@$uid.socket"
-    pm transactional-update ${yes:+--non-interactive} run sh -c "k=\$(mktemp) && echo $key | base64 -d >\"\$k\" &&
+    pm transactional-update ${yes:+--non-interactive} --continue run sh -c "k=\$(mktemp) && echo $key | base64 -d >\"\$k\" &&
         rpm --import \"\$k\" && rm -f \"\$k\" &&
         { zypper -q lr hyperflux-next >/dev/null 2>&1 || zypper -q addrepo $SITE/opensuse/hyperflux-next.repo; } &&
         zypper ${yes:+--non-interactive} install hyperflux-next-v2-linux &&
@@ -295,6 +297,17 @@ enable_units() {
     as_root systemctl enable $units
 }
 
+# DKMS builds Full's drivers for the kernels that have headers. Tumbleweed
+# and Debian testing keep headers for their newest kernel alone, and a system
+# behind on updates gets those without the kernel. Fails when neither the
+# running kernel nor the newest one installed has headers.
+headers_match() {
+    newest=$(for dir in /lib/modules/*; do
+        if [ -e "$dir/vmlinuz" ] || [ -e "/boot/vmlinuz-${dir##*/}" ]; then echo "${dir##*/}"; fi
+    done | sort -V | tail -n 1)
+    [ -z "$newest" ] || [ -e "/lib/modules/$newest/build/Makefile" ] || [ -e "/lib/modules/$(uname -r)/build/Makefile" ]
+}
+
 main() {
     set -eu
     edition=full
@@ -306,7 +319,8 @@ main() {
         *) die "usage: install.sh [--core] [--yes]" ;;
         esac
     done
-    if [ -z "$yes" ] && ! [ -r /dev/tty ]; then
+    # Opening it is the test: without a terminal it's there and readable.
+    if [ -z "$yes" ] && ! (: </dev/tty) 2>/dev/null; then
         die "there's no terminal to ask on. Run it with --yes to answer yes to everything."
     fi
 
@@ -364,10 +378,10 @@ main() {
     [ "$got" = "$KEY_SHA256" ] || die "the key on $SITE isn't the one this script expects, so nothing was changed. Follow the install guide instead."
 
     case $target in
-    arch) install_arch ;;
-    ubuntu | debian) install_apt ;;
-    fedora) if [ "$layer" = rpm-ostree ]; then install_rpm_ostree; else install_dnf; fi ;;
-    opensuse) if [ -n "$layer" ]; then install_transactional; else install_zypper; fi ;;
+    arch) update="pacman -Syu"; install_arch ;;
+    ubuntu | debian) update="apt full-upgrade"; install_apt ;;
+    fedora) update="dnf upgrade"; if [ "$layer" = rpm-ostree ]; then install_rpm_ostree; else install_dnf; fi ;;
+    opensuse) update="zypper dup"; if [ -n "$layer" ]; then install_transactional; else install_zypper; fi ;;
     esac
 
     [ -n "${enabled:-}" ] || enable_units
@@ -375,6 +389,11 @@ main() {
         echo "Each desktop user also needs their socket: systemctl enable hyperflux-next-client@UID.socket"
 
     echo
+    if [ "$edition" = full ] && ! headers_match; then
+        echo "HyperFlux Next V2 is installed, but there are no headers for your kernel, $newest, and so no OpenRazer drivers yet."
+        echo "Update the whole system (sudo $update) or install that kernel's headers. Then reboot and run: hyperfluxctl doctor"
+        exit 0
+    fi
     echo "HyperFlux Next V2 is installed. Reboot to finish, then run: hyperfluxctl doctor"
     if [ -z "$yes" ]; then
         printf 'Reboot now? [y/N] '

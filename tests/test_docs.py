@@ -208,14 +208,21 @@ def test_fingerprints():
 
 
 def hardware_rows():
-    """(name, product id, tier, apps) for every row of the hardware table."""
-    return re.findall(r"(?m)^\| ([^|]+?) \| (?:mouse|keyboard) \| `1532:(\w{4})` \| `1532:\w{4}` \| (\w+) \|\s*([^|]*?)\s*\|$",
+    """(name, product id, tier, apps) for every row of the hardware tables."""
+    return re.findall(r"(?m)^\| ([^|]+?) \| (?:mouse|keyboard) \| `1532:(\w{4})` \| (?:`1532:\w{4}`|none) \| (\w+) \|\s*([^|]*?)\s*\|$",
                       read("docs/user/hardware.md"))
 
 
 def test_readme_devices():
     rows = hardware_rows()
     readme = read("README.md")
+    # The second table's devices pair but don't charge, and get a sentence.
+    split = [name for name, *_ in rows].index("Viper V3 Pro")
+    rows, pairs = rows[:split], rows[split:]
+    count, also = re.search(r"drives\s+(\w+)\s+of\s+them: (.+?)\.\n", readme, re.S).groups()
+    also = re.split(r",\s+|\s+and\s+", re.sub(r"\s+", " ", also))
+    assert also == [n for n, _, tier, _ in pairs if tier == "checked"]
+    assert count == "one two three four five six seven eight nine ten eleven twelve".split()[len(also) - 1]
     tested = re.search(r"I test with (.+?) on the\s+receiver\.", readme, re.S).group(1)
     named = {re.sub(r"^(the )?Razer\s+", "", n.strip()).replace("\n", " ")
              for n in re.split(r",\s+|\s+and\s+", tested)}

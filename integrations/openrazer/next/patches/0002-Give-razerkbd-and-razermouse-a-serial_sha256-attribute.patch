@@ -16,10 +16,17 @@ has none, and reading fails with ENODATA.
 The first read asks the device, and later reads get the kept hash. The
 bridge reads the file whenever a HID device comes or goes, including
 while the cable is being pulled. A read that waits on a device being
-removed holds up the removal: on 2026-11-23 one died in the kernel, and
-the USB hub's worker waited for it from then on. A device that is going
-away isn't asked. One that didn't answer is asked again after ten
-seconds at the earliest.
+removed holds up the removal, so a device that is going away isn't asked.
+One that didn't answer is asked again after ten seconds at the earliest.
+
+Both probes created their files first and set the driver data last. For a
+keyboard several USB transfers lie in between. A read in that time found
+no driver data and died in the kernel, still holding the file, and the
+next unplug waited for it for good, with the USB hub's worker. The driver
+data now goes in before the first file. A probe that fails removes its
+files before it frees the data they read, and always returns an error.
+The mouse's driver data can now be there before its input device, so
+razermouse checks for both when the other interface reports a button.
 
 Only USB devices get it: not the virtual devices, and not Blade laptops,
 whose serial comes from DMI and only root may read.
@@ -148,10 +155,10 @@ index 40601ba..c78c8e6 100644
 +
  #endif /* DRIVER_RAZERCOMMON_H_ */
 diff --git a/driver/razerkbd_driver.c b/driver/razerkbd_driver.c
-index 75ebf9b..b6741c1 100644
+index 75ebf9b..ebcbfe8 100644
 --- a/driver/razerkbd_driver.c
 +++ b/driver/razerkbd_driver.c
-@@ -2292,6 +2292,18 @@ exit:
+@@ -2292,6 +2292,20 @@ exit:
      return sysfs_emit(buf, "%s\n", serial_string);
  }
  
@@ -164,13 +171,15 @@ index 75ebf9b..b6741c1 100644
 +{
 +    struct razer_kbd_device *device = dev_get_drvdata(dev);
 +
++    if (!device)
++        return -ENODEV;
 +    return razer_serial_hash_show(&device->serial_hash, device->hdev, dev, buf, razer_attr_read_device_serial);
 +}
 +
  /**
   * Read device file "firmware_version"
   *
-@@ -5021,6 +5033,7 @@ static DEVICE_ATTR(keyswitch_optimization,  0660, razer_attr_read_keyswitch_opti
+@@ -5021,6 +5035,7 @@ static DEVICE_ATTR(keyswitch_optimization,  0660, razer_attr_read_keyswitch_opti
  static DEVICE_ATTR(device_type,             0440, razer_attr_read_device_type,                NULL);
  static DEVICE_ATTR(device_mode,             0660, razer_attr_read_device_mode,                razer_attr_write_device_mode);
  static DEVICE_ATTR(device_serial,           0440, razer_attr_read_device_serial,              NULL);
@@ -178,7 +187,35 @@ index 75ebf9b..b6741c1 100644
  
  static DEVICE_ATTR(matrix_effect_none,      0220, NULL,                                       razer_attr_write_matrix_effect_none);
  static DEVICE_ATTR(matrix_effect_wave,      0220, NULL,                                       razer_attr_write_matrix_effect_wave);
-@@ -5604,6 +5617,9 @@ static int razer_kbd_probe(struct hid_device *hdev, const struct hid_device_id *
+@@ -5559,6 +5574,8 @@ static void razer_kbd_init(struct razer_kbd_device *dev, struct hid_device *hdev
+     }
+ }
+ 
++static void razer_kbd_remove_files(struct hid_device *hdev, struct razer_kbd_device *dev);
++
+ /**
+  * Probe method is ran whenever a device is binded to the driver
+  */
+@@ -5567,7 +5584,7 @@ static int razer_kbd_probe(struct hid_device *hdev, const struct hid_device_id *
+     struct usb_device *usb_dev = NULL;
+     struct razer_kbd_device *dev = NULL;
+     struct razer_kbd_usb_device_data *usb_dev_data = NULL;
+-    int err;
++    int err = -ENOMEM; // for a file that can't be created
+ 
+     if (!razer_can_bind(hdev))
+         return -ENODEV;
+@@ -5598,12 +5615,19 @@ static int razer_kbd_probe(struct hid_device *hdev, const struct hid_device_id *
+     // Init data
+     razer_kbd_init(dev, hdev);
+ 
++    // The files below can be read as soon as they exist, serial_sha256 by anyone
++    hid_set_drvdata(hdev, dev);
++    dev_set_drvdata(&hdev->dev, dev);
++
+     // Other interfaces are actual key-emitting devices
+     if(dev->usb_interface_protocol == USB_INTERFACE_PROTOCOL_MOUSE) {
+         // If the currently bound device is the control (mouse) interface
          CREATE_DEVICE_FILE(&hdev->dev, &dev_attr_version);
          CREATE_DEVICE_FILE(&hdev->dev, &dev_attr_firmware_version);                      // Get the firmware version
          CREATE_DEVICE_FILE(&hdev->dev, &dev_attr_device_serial);                         // Get serial number
@@ -188,7 +225,41 @@ index 75ebf9b..b6741c1 100644
          CREATE_DEVICE_FILE(&hdev->dev, &dev_attr_matrix_brightness);                     // Gets and sets the brightness
          CREATE_DEVICE_FILE(&hdev->dev, &dev_attr_test);                                  // Test mode
          CREATE_DEVICE_FILE(&hdev->dev, &dev_attr_device_type);                           // Get string of device type
-@@ -6159,6 +6175,7 @@ static void razer_kbd_disconnect(struct hid_device *hdev)
+@@ -6115,9 +6139,6 @@ static int razer_kbd_probe(struct hid_device *hdev, const struct hid_device_id *
+         CREATE_DEVICE_FILE(&hdev->dev, &dev_attr_key_alt_f4);
+     }
+ 
+-    hid_set_drvdata(hdev, dev);
+-    dev_set_drvdata(&hdev->dev, dev);
+-
+     err = hid_parse(hdev);
+     if (err) {
+         hid_err(hdev, "parse failed: %d\n", err);
+@@ -6140,25 +6161,25 @@ static int razer_kbd_probe(struct hid_device *hdev, const struct hid_device_id *
+     return 0;
+ 
+ exit_free:
++    // Someone may be reading one of the files. Removing it waits for them.
++    razer_kbd_remove_files(hdev, dev);
++    hid_set_drvdata(hdev, NULL);
+     kfree(dev);
+     return err;
+ }
+ 
+ /**
+- * Unbind function
++ * Remove every file probe can have created
+  */
+-static void razer_kbd_disconnect(struct hid_device *hdev)
++static void razer_kbd_remove_files(struct hid_device *hdev, struct razer_kbd_device *dev)
+ {
+-    struct razer_kbd_device *dev;
+-
+-    dev = hid_get_drvdata(hdev);
+-
+     // Other interfaces are actual key-emitting devices
+     if(dev->usb_interface_protocol == USB_INTERFACE_PROTOCOL_MOUSE) {
+         // If the currently bound device is the control (mouse) interface
          device_remove_file(&hdev->dev, &dev_attr_version);
          device_remove_file(&hdev->dev, &dev_attr_firmware_version);                      // Get the firmware version
          device_remove_file(&hdev->dev, &dev_attr_device_serial);                         // Get serial number
@@ -196,6 +267,23 @@ index 75ebf9b..b6741c1 100644
          device_remove_file(&hdev->dev, &dev_attr_matrix_brightness);                     // Gets and sets the brightness
          device_remove_file(&hdev->dev, &dev_attr_test);                                  // Test mode
          device_remove_file(&hdev->dev, &dev_attr_device_type);                           // Get string of device type
+@@ -6659,7 +6680,16 @@ static void razer_kbd_disconnect(struct hid_device *hdev)
+         device_remove_file(&hdev->dev, &dev_attr_key_alt_tab);
+         device_remove_file(&hdev->dev, &dev_attr_key_alt_f4);
+     }
++}
++
++/**
++ * Unbind function
++ */
++static void razer_kbd_disconnect(struct hid_device *hdev)
++{
++    struct razer_kbd_device *dev = hid_get_drvdata(hdev);
+ 
++    razer_kbd_remove_files(hdev, dev);
+     hid_hw_stop(hdev);
+     kfree(dev);
+     hid_info(hdev, "Razer Device disconnected\n");
 diff --git a/driver/razerkbd_driver.h b/driver/razerkbd_driver.h
 index 1a9f553..12bc599 100644
 --- a/driver/razerkbd_driver.h
@@ -219,10 +307,10 @@ index 1a9f553..12bc599 100644
  
  struct razer_kbd_usb_device_data {
 diff --git a/driver/razermouse_driver.c b/driver/razermouse_driver.c
-index 10f4880..59bde21 100644
+index 10f4880..d4d9a97 100644
 --- a/driver/razermouse_driver.c
 +++ b/driver/razermouse_driver.c
-@@ -1622,6 +1622,18 @@ static ssize_t razer_attr_read_device_serial(struct device *dev, struct device_a
+@@ -1622,6 +1622,20 @@ static ssize_t razer_attr_read_device_serial(struct device *dev, struct device_a
      return sysfs_emit(buf, "%s\n", serial_string);
  }
  
@@ -235,13 +323,15 @@ index 10f4880..59bde21 100644
 +{
 +    struct razer_mouse_device *device = dev_get_drvdata(dev);
 +
++    if (!device)
++        return -ENODEV;
 +    return razer_serial_hash_show(&device->serial_hash, device->hdev, dev, buf, razer_attr_read_device_serial);
 +}
 +
  /**
   * Read device file "get_battery"
   *
-@@ -6115,6 +6127,7 @@ static DEVICE_ATTR(dpi_stages,                0660, razer_attr_read_dpi_stages,
+@@ -6115,6 +6129,7 @@ static DEVICE_ATTR(dpi_stages,                0660, razer_attr_read_dpi_stages,
  static DEVICE_ATTR(device_type,               0440, razer_attr_read_device_type,           NULL);
  static DEVICE_ATTR(device_mode,               0660, razer_attr_read_device_mode,           razer_attr_write_device_mode);
  static DEVICE_ATTR(device_serial,             0440, razer_attr_read_device_serial,         NULL);
@@ -249,7 +339,43 @@ index 10f4880..59bde21 100644
  static DEVICE_ATTR(device_idle_time,          0660, razer_attr_read_device_idle_time,      razer_attr_write_device_idle_time);
  
  static DEVICE_ATTR(scroll_mode,               0660, razer_attr_read_scroll_mode,           razer_attr_write_scroll_mode);
-@@ -6683,6 +6696,8 @@ static int razer_mouse_probe(struct hid_device *hdev, const struct hid_device_id
+@@ -6465,7 +6480,7 @@ static int razer_raw_event(struct hid_device *hdev, struct hid_report *report, u
+             struct razer_mouse_device *m_rdev = find_mouse(hdev);
+             int i;
+ 
+-            if (!m_rdev) {
++            if (!m_rdev || !m_rdev->input) {
+                 hid_warn(hdev, "razermouse: Couldn't find mouse intf from kbd intf\n");
+                 return 1;
+             }
+@@ -6644,12 +6659,14 @@ static void razer_mouse_init(struct razer_mouse_device *dev, struct hid_device *
+     dev->tilt_repeat = 33;
+ }
+ 
++static void razer_mouse_remove_files(struct hid_device *hdev, struct razer_mouse_device *dev);
++
+ /**
+  * Probe method is ran whenever a device is binded to the driver
+  */
+ static int razer_mouse_probe(struct hid_device *hdev, const struct hid_device_id *id)
+ {
+-    int retval = 0;
++    int retval = -ENOMEM; // for a file that can't be created
+     struct razer_mouse_device *dev = NULL;
+     unsigned char expected_subclass = 0xFF;
+ 
+@@ -6666,6 +6683,10 @@ static int razer_mouse_probe(struct hid_device *hdev, const struct hid_device_id
+     // Init data
+     razer_mouse_init(dev, hdev);
+ 
++    // The files below can be read as soon as they exist, serial_sha256 by anyone
++    hid_set_drvdata(hdev, dev);
++    dev_set_drvdata(&hdev->dev, dev);
++
+     switch(dev->usb_pid) {
+     case USB_DEVICE_ID_RAZER_DEATHADDER_V2:
+     case USB_DEVICE_ID_RAZER_DEATHADDER_V2_PRO_WIRED:
+@@ -6683,6 +6704,8 @@ static int razer_mouse_probe(struct hid_device *hdev, const struct hid_device_id
          CREATE_DEVICE_FILE(&hdev->dev, &dev_attr_firmware_version);
          CREATE_DEVICE_FILE(&hdev->dev, &dev_attr_device_type);
          CREATE_DEVICE_FILE(&hdev->dev, &dev_attr_device_serial);
@@ -258,7 +384,41 @@ index 10f4880..59bde21 100644
          CREATE_DEVICE_FILE(&hdev->dev, &dev_attr_device_mode);
  
          switch(dev->usb_pid) {
-@@ -7833,6 +7848,7 @@ static void razer_mouse_disconnect(struct hid_device *hdev)
+@@ -7794,9 +7817,6 @@ static int razer_mouse_probe(struct hid_device *hdev, const struct hid_device_id
+ 
+     }
+ 
+-    hid_set_drvdata(hdev, dev);
+-    dev_set_drvdata(&hdev->dev, dev);
+-
+     retval = hid_parse(hdev);
+     if(retval)    {
+         hid_err(hdev, "parse failed\n");
+@@ -7814,25 +7834,25 @@ static int razer_mouse_probe(struct hid_device *hdev, const struct hid_device_id
+     return 0;
+ 
+ exit_free:
++    // Someone may be reading one of the files. Removing it waits for them.
++    razer_mouse_remove_files(hdev, dev);
++    hid_set_drvdata(hdev, NULL);
+     kfree(dev);
+     return retval;
+ }
+ 
+ /**
+- * Unbind function
++ * Remove every file probe can have created
+  */
+-static void razer_mouse_disconnect(struct hid_device *hdev)
++static void razer_mouse_remove_files(struct hid_device *hdev, struct razer_mouse_device *dev)
+ {
+-    struct razer_mouse_device *dev;
+-
+-    dev = hid_get_drvdata(hdev);
+-
+     if(dev->usb_interface_protocol == USB_INTERFACE_PROTOCOL_MOUSE) {
+         device_remove_file(&hdev->dev, &dev_attr_version);
+         device_remove_file(&hdev->dev, &dev_attr_test);
          device_remove_file(&hdev->dev, &dev_attr_firmware_version);
          device_remove_file(&hdev->dev, &dev_attr_device_type);
          device_remove_file(&hdev->dev, &dev_attr_device_serial);
@@ -266,6 +426,23 @@ index 10f4880..59bde21 100644
          device_remove_file(&hdev->dev, &dev_attr_device_mode);
  
          switch(dev->usb_pid) {
+@@ -8943,7 +8963,16 @@ static void razer_mouse_disconnect(struct hid_device *hdev)
+         }
+ 
+     }
++}
++
++/**
++ * Unbind function
++ */
++static void razer_mouse_disconnect(struct hid_device *hdev)
++{
++    struct razer_mouse_device *dev = hid_get_drvdata(hdev);
+ 
++    razer_mouse_remove_files(hdev, dev);
+     hid_hw_stop(hdev);
+     hrtimer_cancel(&dev->repeat_timer);
+ 
 diff --git a/driver/razermouse_driver.h b/driver/razermouse_driver.h
 index 334c3f3..6b9f9d4 100644
 --- a/driver/razermouse_driver.h

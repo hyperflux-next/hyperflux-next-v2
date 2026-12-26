@@ -66,7 +66,7 @@ index 8689d62..8d464a2 100644
  
      return ret;
 diff --git a/driver/razerkbd_driver.c b/driver/razerkbd_driver.c
-index b6741c1..62657e8 100644
+index ebcbfe8..4e8efc8 100644
 --- a/driver/razerkbd_driver.c
 +++ b/driver/razerkbd_driver.c
 @@ -460,6 +460,9 @@ static int __must_check razer_send_payload(struct razer_kbd_device *device, stru
@@ -80,7 +80,7 @@ index b6741c1..62657e8 100644
               * A virtual device's program has already tried what it could,
               * and the response holds nothing from the device
 diff --git a/driver/razermouse_driver.c b/driver/razermouse_driver.c
-index 59bde21..8c4b247 100644
+index d4d9a97..a42ca54 100644
 --- a/driver/razermouse_driver.c
 +++ b/driver/razermouse_driver.c
 @@ -138,6 +138,9 @@ static int __must_check razer_send_payload(struct razer_mouse_device *device, st

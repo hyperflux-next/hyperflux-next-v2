@@ -1,9 +1,9 @@
 # Install on Ubuntu or Debian
 
 This guide covers Ubuntu 26.10 (stonking), Debian 14 (forky) and
-distributions based on them. On Debian, Full includes the OpenRGB plugin,
-for Debian's own OpenRGB 1.0. On Ubuntu the plugin is optional and works
-with OpenRGB 1.1 from openrgb.org: see [the OpenRGB page](#the-openrgb-page).
+distributions based on them. On Debian, apt adds the OpenRGB plugin to Full,
+for Debian's own OpenRGB 1.0. Ubuntu's plugin works with OpenRGB 1.1 from
+openrgb.org: see [the OpenRGB page](#the-openrgb-page).
 
 Older releases aren't supported. Ubuntu 26.04 LTS and Debian 13 package
 OpenRazer versions that lack some of the supported keyboards, and Debian
@@ -24,9 +24,10 @@ curl -fsSL https://hyperflux-next.github.io/hyperflux-next-v2/install.sh | sh
 
 With Full it also installs `linux-headers-generic` on Ubuntu or
 `linux-headers-amd64` on Debian. apt lists the packages and asks before
-installing them. The optional OpenRGB plugin for Ubuntu is left to you
-([the OpenRGB page](#the-openrgb-page)). For Core, end the line with
-`sh -s -- --core`.
+installing them. If your kernel ends up without headers, the script says so
+at the end, and step 2 has the reason. The optional OpenRGB plugin for
+Ubuntu is left to you ([the OpenRGB page](#the-openrgb-page)). For Core, end
+the line with `sh -s -- --core`.
 
 ## 1. Add the repository
 
@@ -46,14 +47,16 @@ Compare the fingerprints with the ones in the notes of the
 If they differ, stop and remove the file with
 `sudo rm /etc/apt/keyrings/hyperflux-next.asc`.
 
-Then add the repository. Use `ubuntu` or `debian` in the address:
+Then add the repository. Each release has a file of its own, named after its
+codename. For Ubuntu 26.10:
 
 ```sh
 sudo curl --proto '=https' --tlsv1.2 -fL -o /etc/apt/sources.list.d/hyperflux-next.sources \
-  https://hyperflux-next.github.io/hyperflux-next-v2/ubuntu/hyperflux-next.sources
+  https://hyperflux-next.github.io/hyperflux-next-v2/ubuntu/stonking.sources
 ```
 
-Ubuntu's file looks like this:
+On Debian 14 the address ends in `/debian/forky.sources` instead. Ubuntu's
+file looks like this:
 
 ```text
 Types: deb
@@ -63,8 +66,6 @@ Components: main
 Architectures: amd64
 Signed-By: /etc/apt/keyrings/hyperflux-next.asc
 ```
-
-On Debian the address ends in `/debian` and the suite is `forky`.
 
 ## 2. Install
 
@@ -78,6 +79,11 @@ Full builds OpenRazer's kernel drivers with DKMS, which needs your
 kernel's headers. `linux-headers-generic` on Ubuntu and
 `linux-headers-amd64` on Debian follow the standard kernels. Core needs
 none.
+
+On Debian, update the whole system first with `sudo apt full-upgrade`, and
+reboot if that brought a new kernel. Debian 14 keeps headers for its newest
+kernel alone. If yours is older, the driver is built for a kernel you don't
+have, and Doctor reports [HFX-401](troubleshooting.md#hfx-401).
 
 ```sh
 sudo apt update
@@ -142,9 +148,11 @@ install it. Then see [first run](first-run.md).
 The plugin shows the devices in OpenRGB and adds a HyperFlux Next V2 page
 with their batteries. Nothing else needs it.
 
-On Debian, Full brings the plugin and Debian's own `openrgb` loads it.
-Keep that `openrgb`. The plugin is built for OpenRGB 1.0, and the 1.1
-package from openrgb.org does not load it.
+On Debian, apt installs the plugin along with Full, and Debian's own
+`openrgb` with the plugin. Keep that `openrgb`. The plugin is built for
+OpenRGB 1.0, and the 1.1 package from openrgb.org does not load it. If you
+don't want either, `sudo apt remove hyperflux-next-v2-openrgb-plugin openrgb`
+leaves Full as it is.
 
 Ubuntu's own OpenRGB is too old for the plugin. Get OpenRGB 1.1 from
 [openrgb.org](https://openrgb.org/releases.html) instead. You need the

@@ -32,6 +32,13 @@ are not tested through the receiver. `hyperfluxctl` and the OpenRGB page
 label them `not yet tested through the receiver`, and their charging state
 may not show.
 
+Synapse pairs a few more devices with the receiver. Razer's page for the
+mat doesn't list them, so don't expect them to charge on it. OpenRazer
+3.12.5 drives ten of them: Viper V3 Pro, Viper V2 Pro, Viper Ultimate,
+DeathAdder V4 Pro, DeathAdder V3 Pro, DeathAdder V3 HyperSpeed, DeathAdder
+V2 X HyperSpeed, Basilisk Ultimate, Basilisk X HyperSpeed and BlackWidow V3
+Mini HyperSpeed.
+
 [Hardware](docs/user/hardware.md) has their USB ids, the apps each one
 works in and what was tested on which device.
 

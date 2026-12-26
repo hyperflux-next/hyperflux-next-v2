@@ -22,7 +22,7 @@ case $SIGNING_KEY in
 *[!0-9A-F]* | '') echo "repo-sign: set SIGNING_KEY in packaging/repository.conf first" >&2; exit 1 ;;
 esac
 [ -f "$KEY_FILE" ] || { echo "repo-sign: $KEY_FILE is missing" >&2; exit 1; }
-gpg --batch --with-colons --show-keys "$KEY_FILE" | grep -q "^fpr:*:$SIGNING_KEY:" ||
+grep -q "^fpr:*:$SIGNING_KEY:" < <(gpg --batch --with-colons --show-keys "$KEY_FILE") ||
     { echo "repo-sign: $KEY_FILE doesn't contain $SIGNING_KEY" >&2; exit 1; }
 # The trailing ! makes GnuPG use exactly this (sub)key.
 sign() { gpg --batch --yes --local-user "$SIGNING_KEY!" --digest-algo SHA512 "$@"; }

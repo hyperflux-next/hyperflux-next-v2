@@ -5,8 +5,9 @@
 #
 # Checks that patches/*.patch also apply with git apply, which is stricter
 # about the patch format than patch(1), to the pristine pinned archive,
-# that TREE is exactly that archive with the patches applied, and that
-# each driver asks whether a device is on USB before treating it as one.
+# that TREE is exactly that archive with the patches applied, that each
+# driver asks whether a device is on USB before treating it as one, and that
+# razerkbd and razermouse have their data in place while their files exist.
 
 set -eu
 
@@ -58,5 +59,22 @@ for check in razeraccessory:razer_accessory_match razeraccessory:razer_accessory
         END { exit !asked }
     ' "$tree/driver/${check%%:*}_driver.c" ||
         { echo "check-patches.sh: ${check#*:} uses the USB parent before hid_is_usb()" >&2; exit 1; }
+done
+
+# 0003: anyone may read serial_sha256 the moment it exists, so the probe
+# sets the driver data before it creates a file, and a failed one removes
+# the files before it frees that data.
+for check in razerkbd:razer_kbd razermouse:razer_mouse; do
+    awk -v fn="${check#*:}" '
+        $0 ~ "^static int " fn "_probe\\(" { inside = 1 }
+        !inside { next }
+        /hid_set_drvdata\(hdev, dev\)/ { set = 1 }
+        /CREATE_DEVICE_FILE/ && !set { exit 1 }
+        $0 ~ fn "_remove_files\\(hdev, dev\\)" { removed = 1 }
+        /kfree\(dev\)/ && !removed { exit 1 }
+        /^}/ { done = set && removed; exit !done }
+        END { exit !done }
+    ' "$tree/driver/${check%%:*}_driver.c" ||
+        { echo "check-patches.sh: ${check#*:}_probe has files without driver data behind them" >&2; exit 1; }
 done
 echo "The patches apply to OpenRazer $OPENRAZER_VERSION and $tree matches"

@@ -5,7 +5,7 @@
 mod common;
 
 use common::{FakeRunner, MockBridge, Script, ScriptedPrompt, Tree, healthy, run, system};
-use hfx_proto::messages::{Inventory, Presence, Support};
+use hfx_proto::messages::{Inventory, Presence, RouteAccess, Support};
 use hyperfluxctl::system::System;
 use std::os::unix::fs::PermissionsExt;
 
@@ -239,6 +239,37 @@ fn watch_prints_changed_lines() {
     let log = setup.bridge.log();
     assert!(log[0].ends_with(" [wait]"), "{log:?}");
     assert_eq!(log[1..], ["snapshot", "wait", "snapshot"]);
+}
+
+/// Takes `lines` lines, then fails like a pipe nobody reads or a full disk.
+struct Closing(usize, std::io::ErrorKind);
+
+impl std::io::Write for Closing {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let lines = bytes.iter().filter(|b| **b == b'\n').count();
+        self.0 = self.0.checked_sub(lines).ok_or(self.1)?;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn watch_ends_with_its_reader() {
+    use std::io::ErrorKind::{BrokenPipe, StorageFull};
+    for (kind, quiet) in [(BrokenPipe, true), (StorageFull, false)] {
+        let setup = Setup::new(Script::default());
+        let mut ctx = hyperfluxctl::Context {
+            out: &mut Closing(1, kind),
+            system: &setup.system,
+            prompt: &mut ScriptedPrompt::new(false, &[]),
+        };
+        let socket = Some(setup.bridge.socket.as_path());
+        let failure = hyperfluxctl::commands::watch(&mut ctx, socket, false, None).unwrap_err();
+        assert_eq!((failure.quiet, failure.exit), (quiet, 1));
+    }
 }
 
 /// The fixture snapshot with the keyboard awake as well.
@@ -572,6 +603,9 @@ fn report_file() {
     // The fake runner has no journalctl. The report says the journal
     // couldn't be read rather than leaving it out.
     assert_eq!(json["journal"]["readable"], false);
+    let missing =
+        "\nNot in the report: the services' log (this login can't read the system journal).\n";
+    assert!(result.out.contains(missing), "{}", result.out);
     // Receiver ids are masked to a stable alias everywhere they appear.
     assert_private(&std::fs::read_to_string(&output).unwrap());
     assert_eq!(
@@ -588,20 +622,77 @@ fn report_file() {
     );
 }
 
+/// A mouse the bridge has no commands for, and a keyboard that sleeps.
+#[test]
+fn report_without_routes() {
+    let mut script = Script::default();
+    common::listed_mouse(&mut script.snapshots[0].receivers[0].devices[0]);
+    let mouse = &mut script.routes.routes[1];
+    mouse.device_id = script.snapshots[0].receivers[0].devices[0]
+        .device_id
+        .clone();
+    (mouse.route_token, mouse.access) = (None, RouteAccess::Unsupported);
+    let (tree, runner) = (Tree::new(), FakeRunner::default());
+    healthy(&tree, &runner);
+    let journal = "journalctl -b -q -o cat --no-pager -u hyperflux-next-bridge.service \
+                   -u hyperflux-next-keeper.service";
+    runner.answer(journal, "device keeper connected\nbattery: 79%");
+    let system = system(&tree, &runner, &[]);
+    let bridge = MockBridge::start(script);
+    let path = tree.path("/report.json").display().to_string();
+    let line = |socket: &str| {
+        let line = format!("report --json --seconds 1 --output {path} --socket {socket}");
+        run(&system, &line.split(' ').collect::<Vec<_>>())
+    };
+    // No bridge, no report, and the name stays free.
+    let error = line("/nowhere.sock").error();
+    assert!(error.starts_with("can't reach the HyperFlux"), "{error}");
+    let result = line(&bridge.socket_arg());
+    assert_eq!(result.ok(), 0);
+    let why = "no device can be measured right now; Razer Basilisk V4 Pro: not supported yet; \
+               Razer DeathStalker V2 Pro TKL: asleep";
+    let left_out = serde_json::json!([format!("bench ({why})")]);
+    assert_eq!(
+        result.json(),
+        serde_json::json!({"output": path, "left_out": left_out})
+    );
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(json["bench"], serde_json::json!({"error": why}));
+    assert_eq!(json["devices"]["devices"][0]["support"], "listed");
+    assert_eq!(json["capture"]["events"].as_array().unwrap().len(), 2);
+    assert!(json["probe_receiver"]["receivers"].is_array());
+    let journal = serde_json::json!({"readable": true, "lines": ["device keeper connected"]});
+    assert_eq!(json["journal"], journal);
+}
+
 #[test]
 fn support_bundle_preview() {
-    let setup = Setup::new(Script::default());
+    let setup = Setup::with(inventory_unread(), true);
     let json = setup.run(&["support-bundle", "--preview"]).json();
     assert_eq!(
-        (json["file_written"].as_bool(), json["mode"].as_str()),
-        (Some(false), Some("0600"))
+        json["receivers"][0]["devices"][0]["product_id"],
+        "1532:00cd"
     );
+    assert_shared_doctor(&json["doctor"]);
+    assert_private(&json.to_string());
     let id = json["bundle_id"].as_str().unwrap();
     assert!(
         id.starts_with("hfx-2") && id.len() == "hfx-20261021T101500Z-1a2b3c4d".len(),
         "{id}"
     );
-    assert!(!std::path::Path::new(json["output"].as_str().unwrap()).exists());
+    let written = format!("hyperflux-next-support-{id}.json");
+    assert!(!std::path::Path::new(&written).exists());
+    // A socket of the user's own may name them.
+    let own = [
+        "support-bundle",
+        "--preview",
+        "--socket",
+        "/home/robin/x.sock",
+    ];
+    let own = run(&setup.system, &own).out;
+    assert_private(&own);
+    assert!(own.contains("(own socket)"), "{own}");
 }
 
 #[test]

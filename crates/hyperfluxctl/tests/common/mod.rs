@@ -8,8 +8,8 @@
 
 use hfx_proto::errors::{ErrorCode, rpc_error, rpc_error_with};
 use hfx_proto::framing::{read_frame, write_frame};
-use hfx_proto::ids::MonotonicMs;
-use hfx_proto::messages::{CaptureResult, DeviceKind, RouteList, Snapshot};
+use hfx_proto::ids::{DeviceId, DeviceName, MonotonicMs};
+use hfx_proto::messages::{CaptureResult, DeviceInfo, DeviceKind, RouteList, Snapshot, Support};
 use hfx_proto::negotiation::negotiate;
 use hfx_proto::rpc::{Call, Request, decode_request, encode_error, encode_result};
 use hyperfluxctl::system::{Output, Runner, System};
@@ -42,12 +42,24 @@ pub fn snapshot() -> Snapshot {
     snapshot
 }
 
+/// Turns a device of the fixture into one that Razer lists and the bridge
+/// has no commands for.
+pub fn listed_mouse(device: &mut DeviceInfo) {
+    device.device_id = DeviceId::new("pointer-00e3").unwrap();
+    device.product_id = 0x00e3;
+    device.name = DeviceName::new("Razer Basilisk V4 Pro").ok();
+    (device.support, device.controllable) = (Support::Listed, false);
+    device.battery = serde_json::from_value(json!({"stale": false})).unwrap();
+    device.openrazer = None;
+}
+
 pub struct Script {
     /// Served in order; the last one repeats.
     pub snapshots: Vec<Snapshot>,
     pub routes: RouteList,
     pub captures: VecDeque<CaptureResult>,
     pub busy_holder: Option<&'static str>,
+    pub bridge_version: &'static str,
 }
 
 impl Default for Script {
@@ -57,6 +69,7 @@ impl Default for Script {
             routes: fixture("list-routes-reply.json"),
             captures: VecDeque::from([fixture("capture-reply.json")]),
             busy_holder: None,
+            bridge_version: hfx_proto::PRODUCT_VERSION,
         }
     }
 }
@@ -122,12 +135,14 @@ fn answer(request: &Request, state: &Mutex<State>, features: &mut Vec<String>) -
     if let Call::Hello(hello) = &request.call {
         let required: Vec<&str> = hello.required_features.iter().map(|f| f.as_str()).collect();
         let entry = format!("hello {} [{}]", hello.client_id, required.join(","));
-        state.lock().unwrap().log.push(entry);
+        let mut state = state.lock().unwrap();
+        state.log.push(entry);
         return match negotiate(hello) {
             Ok(negotiated) => {
                 features.extend(negotiated.features.iter().map(ToString::to_string));
                 let mut welcome: serde_json::Value = fixture("hello-reply.json");
                 welcome["features"] = json!(negotiated.features);
+                welcome["bridge_version"] = json!(state.script.bridge_version);
                 encode_result(id, &welcome).unwrap()
             }
             Err(e) => encode_error(id, &rpc_error_with(e.code(), e.detail().as_deref())).unwrap(),

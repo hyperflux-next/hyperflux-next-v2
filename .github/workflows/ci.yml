@@ -59,7 +59,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Install tools
+        # Microsoft's repository sometimes answers 403, and nothing here
+        # comes from it.
         run: |
+          sudo rm -f $(grep -ls packages.microsoft.com /etc/apt/sources.list.d/*)
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends cmake fish g++ groff-base python3-pytest shellcheck zsh
       - name: Cross-checks, versions and docs
@@ -90,6 +93,7 @@ jobs:
           persist-credentials: false
       - name: Install build tools
         run: |
+          sudo rm -f $(grep -ls packages.microsoft.com /etc/apt/sources.list.d/*)
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends bc bison flex libelf-dev libssl-dev python3-pytest
       - name: Prepare Linux ${{ matrix.kernel }}

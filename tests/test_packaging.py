@@ -46,7 +46,8 @@ def test_hardware_page():
     for device in tomllib.loads(read("devices.toml"))["device"]:
         openrgb = "OpenRGB 1.1" if f"{device['product_id']:04x}" in newer else "OpenRGB"
         apps = [a for a, part in (("OpenRazer", "openrazer"), (openrgb, "openrgb")) if part in device]
-        row = (f"| `1532:{device['product_id']:04x}` | `1532:{device['wired_product_id']:04x}` "
+        cable = f"`1532:{device['wired_product_id']:04x}`" if "wired_product_id" in device else "none"
+        row = (f"| `1532:{device['product_id']:04x}` | {cable} "
                f"| {device['tier']} | {', '.join(apps)} |")
         assert row.replace("|  |", "| |") in page.replace("|  |", "| |"), device["name"]
 
@@ -80,23 +81,34 @@ def test_openrgb_pin():
     assert f"%global openrgb_commit {openrgb['OPENRGB_QT6_COMMIT']}\n" in spec
 
 
+@pytest.mark.parametrize("name", ["openrazer", "openrgb"])
+def test_fetch_keeps_other_directories(name, tmp_path):
+    note = tmp_path / "note"
+    note.write_text("mine")
+    ran = subprocess.run(["sh", ROOT / f"integrations/{name}/fetch.sh", tmp_path], capture_output=True, text=True)
+    assert ran.returncode == 1 and "not a tree this script made" in ran.stderr
+    assert note.read_text() == "mine"
+
+
 def test_openrgb_plugin_package():
     # Doctor looks for the plugin where the packages put it.
     plugin = re.search(r'OPENRGB_PLUGIN: &str = "(.+)";', read("crates/hfx-proto/src/paths.rs")).group(1)
     assert f"plugin={plugin}\n" in read("scripts/install-test.sh")
     spec = read("packaging/rpm/hyperflux-next-v2.spec")
     assert f"\n%{{_prefix}}{plugin.removeprefix('/usr')}\n" in spec
-    # Full depends on it where the distribution's own OpenRGB loads it, and
-    # only recommends it where it needs OpenRGB 1.1 from openrgb.org.
+    # Full depends on it on Arch, whose plugin package takes any OpenRGB.
+    # Elsewhere it's a recommendation, so an OpenRGB the plugin wasn't built
+    # for can't keep Full out.
     pkgbuild = read("packaging/arch/PKGBUILD")
     full = pkgbuild.split("package_hyperflux-next-v2-full() {", 1)[1].split("\n}", 1)[0]
     assert '"hyperflux-next-v2-openrgb-plugin=$pkgver-$pkgrel"' in full
-    rules = read("packaging/debian/rules")
-    assert "PLUGIN := hyperflux-next-v2-openrgb-plugin (= $(DEB_VERSION))" in rules
-    assert "hfx:Full-Depends=$(PLUGIN)" in rules and "hfx:Full-Recommends=$(PLUGIN)" in rules
+    control = read("packaging/debian/control").split("\nPackage: hyperflux-next-v2-full\n", 1)[1].split("\n\n", 1)[0]
+    assert "\nRecommends: hyperflux-next-v2-openrgb-plugin (= ${source:Version})\n" in control
+    assert "openrgb-plugin" not in control.split("\nRecommends:", 1)[0]
     # The plugin needs the OpenRGB series it was built for: Debian's 1.0, or a 1.1.
-    assert "hfx:OpenRGB=openrgb (>= 1.0), openrgb (<< 1.1~)" in rules
-    assert "hfx:OpenRGB=openrgb (>= 1.1), openrgb (<< 1.2~)" in rules
+    rules = read("packaging/debian/rules")
+    assert "OPENRGB_RANGE := openrgb (>= 1.0), openrgb (<< 1.1~)" in rules
+    assert "OPENRGB_RANGE := openrgb (>= 1.1), openrgb (<< 1.2~)" in rules
     assert re.search(r"(?m)^Recommends:\s+hyperflux-next-v2-openrgb-plugin = %\{version\}-%\{release\}$", spec)
     assert re.search(r"(?m)^Requires:\s+\(openrgb >= 1\.1 with openrgb < 1\.2~\)$", spec)
 
@@ -294,13 +306,28 @@ def test_rpm_module_requirements():
             dropped = re.search(exclude, f"(kmod({module}.ko) if kernel)") is not None
             assert dropped, module
 
+
 def test_rpm_driver_update():
-    # The DKMS version is OpenRazer's, not ours, so an update has to drop
-    # the old build itself before adding the new sources.
+    # The DKMS version is OpenRazer's, not ours. An update, or a switch from
+    # OpenRazer's own package, has to drop the old build before adding the new
+    # sources, and only after the old package's %preun: in %posttrans.
     spec = read("packaging/rpm/hyperflux-next-v2.spec")
-    post = spec.split("\n%post openrazer-driver-dkms\n", 1)[1].split("\n%", 1)[0]
-    remove = post.index('if [ "$1" -gt 1 ]; then\n    dkms remove -m openrazer-driver -v %{openrazer_version} --all || :')
-    assert remove < post.index("dkms add")
+    scripts = {name: spec.split(f"\n%{name} openrazer-driver-dkms\n", 1)[1].split("\n%", 1)[0]
+               for name in ("post", "posttrans")}
+    assert "dkms " not in scripts["post"]
+    steps = [scripts["posttrans"].index(f"dkms {step} -m openrazer-driver -v %{{openrazer_version}}")
+             for step in ("remove", "add", "build")]
+    assert steps == sorted(steps)
+
+
+def test_apt_sources():
+    # Each release has a sources file of its own, and the guide names it.
+    guide = read("docs/user/install-apt.md")
+    listed = [line.split() for line in read("packaging/releases").splitlines()
+              if line.strip() and not line.startswith("#")]
+    for target, _, suite in listed:
+        assert suite == "-" or f"{target}/{suite}.sources" in guide, suite
+
 
 def test_rpm_old_names():
     spec = read("packaging/rpm/hyperflux-next-v2.spec")

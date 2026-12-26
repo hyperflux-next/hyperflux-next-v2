@@ -35,10 +35,17 @@ pub fn name(device: &DeviceInfo) -> String {
     }
 }
 
+/// The receiver has named it, but the bridge has no commands for it.
+#[must_use]
+pub fn unsupported(device: &DeviceInfo) -> bool {
+    device.product_id != 0 && matches!(device.support, Support::Listed | Support::Unknown)
+}
+
 #[must_use]
 pub fn label(device: &DeviceInfo) -> String {
     match device.support {
         Support::Checked => format!("{} (not yet tested through the receiver)", name(device)),
+        _ if unsupported(device) => format!("{} (not supported yet)", name(device)),
         _ => name(device),
     }
 }
@@ -100,7 +107,7 @@ pub fn battery_phrase(battery: &Battery, now_ms: u64) -> String {
     format!("battery {level}%{charge}{stale}")
 }
 
-/// The status and watch line: `<name>[ (not yet tested through the receiver)]: <presence>, <battery>`.
+/// The status and watch line: `<label>: <presence>, <battery>`.
 #[must_use]
 pub fn device_line(device: &DeviceInfo, now_ms: u64) -> String {
     let battery = battery_phrase(&device.battery, now_ms);
@@ -412,7 +419,8 @@ pub(crate) mod tests {
         device.product_id = 0x00ff;
         device.support = Support::Unknown;
         device.presence = Presence::Unreachable;
-        let line = "Unknown device 1532:00ff: not reachable, battery 79%, charging";
+        let line =
+            "Unknown device 1532:00ff (not supported yet): not reachable, battery 79%, charging";
         assert_eq!(device_line(device, now), line);
         // Without a way to tell, it says so.
         device.battery.charge = None;

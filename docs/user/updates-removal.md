@@ -17,7 +17,8 @@ keeper. To run the new version, reboot, or restart both yourself:
 sudo systemctl restart hyperflux-next-bridge.service hyperflux-next-keeper.service
 ```
 
-Then run `hyperfluxctl doctor`. When an update brings new OpenRazer
+Then run `hyperfluxctl doctor`. Until the new bridge runs, it reports
+[HFX-214](troubleshooting.md#hfx-214). When an update brings new OpenRazer
 drivers, Doctor reports [HFX-401](troubleshooting.md#hfx-401) until you
 reboot.
 
@@ -55,30 +56,58 @@ you want.
 Name the packages you have. With Core that is `linux` alone. On
 Ubuntu and Fedora, `openrgb-plugin` is there only if you installed it.
 
+## Moving to a new release of your distribution
+
+Fedora's repository file follows the release by itself. Ubuntu's and
+Debian's name one release, and Ubuntu turns repositories like ours off
+while it upgrades. Once [install-apt.md](install-apt.md) lists your new
+release, add the repository again as its step 1 shows, or run the script
+on that page again.
+
 ## Removing Full and keeping Core
 
 Core came in as a dependency of Full, so first mark it as a package you
 want. Otherwise removing Full takes Core with it on Arch and Fedora. On
 Ubuntu and Debian, the next `apt autoremove` does the same.
 
-- Arch:
+- Arch: `sudo pacman -D --asexplicit hyperflux-next-v2-linux`
+- Ubuntu and Debian: `sudo apt-mark manual hyperflux-next-v2-linux`
+- Fedora: `sudo dnf mark user hyperflux-next-v2-linux`
+
+`openrazer-daemon` depends on an OpenRazer driver package, and with Full
+that is ours. To keep OpenRazer and Polychromatic, put OpenRazer's own
+driver back. It takes the place of ours, and Full goes too:
+
+- Arch (answer `y` when pacman asks about the conflict):
 
   ```sh
-  sudo pacman -D --asexplicit hyperflux-next-v2-linux
   sudo pacman -Rs hyperflux-next-v2-full
+  sudo pacman -S openrazer-driver-dkms
   ```
 
+- Ubuntu and Debian: `sudo apt install openrazer-driver-dkms`
+- Fedora:
+
+  ```sh
+  sudo dnf install --allowerasing openrazer-kernel-modules-dkms
+  ```
+
+- openSUSE: `sudo zypper install openrazer-kernel-modules-dkms`, then pick
+  the solution that removes `hyperflux-next-v2-openrazer-driver-dkms`
+
+If you don't use OpenRazer, remove Full and the driver instead. apt, dnf and
+zypper remove `openrazer-daemon` along with them if it's still there:
+
+- Arch: `sudo pacman -Rs hyperflux-next-v2-full`
 - Ubuntu and Debian:
 
   ```sh
-  sudo apt-mark manual hyperflux-next-v2-linux
   sudo apt purge hyperflux-next-v2-full hyperflux-next-v2-openrazer-driver-dkms
   ```
 
 - Fedora:
 
   ```sh
-  sudo dnf mark user hyperflux-next-v2-linux
   sudo dnf remove hyperflux-next-v2-full hyperflux-next-v2-openrazer-driver-dkms
   ```
 
@@ -88,11 +117,8 @@ Ubuntu and Debian, the next `apt autoremove` does the same.
   sudo zypper remove hyperflux-next-v2-full hyperflux-next-v2-openrazer-driver-dkms
   ```
 
-After that, OpenRazer apps can't reach the receiver's devices. If you use
-OpenRazer, install your distribution's own driver again:
-`openrazer-driver-dkms` on Arch, Ubuntu and Debian, or
-`openrazer-kernel-modules-dkms` from `hardware:razer` on Fedora and
-openSUSE.
+Reboot afterwards, since our driver stays loaded until then. OpenRazer apps
+can't reach the receiver's devices any more.
 
 ## Removing HyperFlux Next V2
 
@@ -104,13 +130,16 @@ sudo systemctl disable --now hyperflux-next-bridge.service "hyperflux-next-clien
 sudo systemctl stop hyperflux-next-keeper.service
 ```
 
-Then remove the packages. With Core, leave out the first two names.
+Then remove the packages. With Core, name `hyperflux-next-v2-linux` alone.
 
 - Arch:
 
   ```sh
-  sudo pacman -Rs hyperflux-next-v2-full hyperflux-next-v2-openrazer-driver-dkms hyperflux-next-v2-linux
+  sudo pacman -Rs hyperflux-next-v2-{full,openrgb-plugin,linux}
   ```
+
+  If `openrazer-daemon` is installed, pacman leaves our driver in place for
+  it. Swap it for Arch's with `sudo pacman -S openrazer-driver-dkms`.
 
 - Ubuntu and Debian:
 
@@ -130,8 +159,12 @@ Then remove the packages. With Core, leave out the first two names.
   sudo zypper remove hyperflux-next-v2-full hyperflux-next-v2-openrazer-driver-dkms hyperflux-next-v2-linux
   ```
 
-The DKMS copy of the OpenRazer drivers goes with its package. OpenRGB,
-OpenRazer and Polychromatic stay, because they are separate packages.
+On all but Arch, `openrazer-daemon` goes with our driver. To keep it, run
+the command above that puts OpenRazer's own driver back before you remove
+anything.
+
+The DKMS copy of the OpenRazer drivers goes with its package. OpenRGB is a
+separate package and stays.
 
 The `hyperflux-next` and `hyperflux-keeper` users stay too, as do the
 `hyperflux-next`, `hyperflux-keeper` and `hyperflux` groups.

@@ -98,7 +98,7 @@ Apart from the journal, nothing else outlasts the services:
   stops.
 - Your own socket, `/run/user/<uid>/hyperflux-next-bridge.sock`, goes
   when its unit stops.
-- The bridge keeps its last 1024 receiver events and query answers in
+- The bridge keeps its last 768 receiver events and 256 query answers in
   memory, for `capture`.
 
 Both services log to the system journal. They record:
@@ -132,6 +132,7 @@ The same rules hold for all three:
 - Doctor's suggested commands use `$USER` for your login name and
   `$(id -u)` for your user id. So does its finding when your socket is
   missing.
+- A socket path of your own (`--socket`) is left out.
 
 What each one holds:
 
@@ -141,8 +142,7 @@ What each one holds:
   state. It also has Doctor's findings and suggested commands, and each
   device's model, presence, battery and the app controlling it. There
   are no receiver reports, device answers or journal text in it.
-  `support-bundle --preview` prints what a bundle holds and writes
-  nothing.
+  `support-bundle --preview` prints the bundle and writes no file.
 - `capture` starts with the bridge's snapshot. Then it has everything the
   bridge records for 60 seconds (or as long as `--seconds` says), which
   covers activity events, vendor reports and the answers to queries from
@@ -153,7 +153,8 @@ What each one holds:
 - `report` has what `devices`, a guided capture, `bench --defaults`,
   Doctor and `probe receiver` print. From this boot's journal it adds the
   bridge and keeper lines about OpenRazer, refused commands, serial
-  reads, a device on its cable and the keeper.
+  reads, a device on its cable and the keeper. When the journal is long,
+  it takes them from the last 64 KiB.
 
 ## Who on the computer can see what
 

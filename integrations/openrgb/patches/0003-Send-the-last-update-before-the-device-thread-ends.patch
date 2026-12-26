@@ -1,0 +1,17 @@
+Send the last update before the device thread ends
+
+UpdateLEDs() and UpdateMode() only set a flag, which the device thread
+picks up within a millisecond. Shutdown() stops that thread without
+looking at the flags, so an update asked for just before it was lost.
+OpenRGB does exactly that on suspend: it applies the suspend profile and
+unloads the plugins straight after. The thread now empties the flags
+before it ends.
+
+--- a/RGBController/RGBController.cpp
++++ b/RGBController/RGBController.cpp
+@@ -2085,3 +2085,4 @@
+ {
+-    while(DeviceThreadRunning.load() == true)
++    while(DeviceThreadRunning.load() == true
++       || CallFlag_UpdateMode.load() == true || CallFlag_UpdateLEDs.load() == true)
+     {

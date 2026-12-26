@@ -48,13 +48,14 @@ pub fn serve(listener: &UnixListener, bridge: &Path, max: usize) -> io::Error {
             eprintln!("{max} connections are open already; closing a new one");
             continue;
         }
-        let (open, reachable, bridge) =
+        let (count, reachable, bridge) =
             (Arc::clone(&open), Arc::clone(&reachable), bridge.to_owned());
         let spawned = thread::Builder::new().name("relay".into()).spawn(move || {
             relay(client, &bridge, &reachable);
-            open.fetch_sub(1, Ordering::SeqCst);
+            count.fetch_sub(1, Ordering::SeqCst);
         });
         if let Err(e) = spawned {
+            open.fetch_sub(1, Ordering::SeqCst);
             eprintln!("can't start a thread for a connection ({e}); closing it");
         }
     }

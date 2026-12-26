@@ -11,7 +11,7 @@
 # does all of this.
 
 cmake_minimum_required(VERSION 3.20)
-project(hyperflux-next-openrgb VERSION 1.0.8 LANGUAGES CXX)
+project(hyperflux-next-openrgb VERSION 1.0.9 LANGUAGES CXX)
 
 set(OPENRGB_QT 6 CACHE STRING "Qt major version of the OpenRGB to build for (6 or 5)")
 set(OPENRGB_SOURCE "" CACHE PATH "OpenRGB tree prepared by fetch.sh for that version")
@@ -140,6 +140,16 @@ if(BUILD_TESTING)
     target_compile_options(test-route-session PRIVATE ${HFX_WARNINGS})
     target_link_libraries(test-route-session PRIVATE hyperflux-openrgb openrgb-razer)
     add_test(NAME route-session COMMAND test-route-session)
+
+    # With OpenRGB's virtual controllers, which only the host has otherwise.
+    set(virtual_controller "${OPENRGB_SOURCE}/RGBController/RGBController_Virtual.cpp")
+    set_source_files_properties("${virtual_controller}" PROPERTIES COMPILE_OPTIONS "-w")
+    add_executable(test-devices tests/test_devices.cpp "${virtual_controller}")
+    target_compile_options(test-devices PRIVATE ${HFX_WARNINGS})
+    target_compile_definitions(test-devices PRIVATE
+        HFX_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/../../crates/hfx-proto/tests/fixtures")
+    target_link_libraries(test-devices PRIVATE hyperflux-openrgb openrgb-razer)
+    add_test(NAME devices COMMAND test-devices)
 
     add_executable(test-page-widget tests/test_page_widget.cpp)
     target_compile_options(test-page-widget PRIVATE ${HFX_WARNINGS})

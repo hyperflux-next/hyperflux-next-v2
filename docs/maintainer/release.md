@@ -14,8 +14,11 @@
    `git tag -s vX.Y.Z -m "HyperFlux Next V2 X.Y.Z"`, `git push origin vX.Y.Z`.
 4. The tag starts `release.yml`. It builds and install-tests all the
    packages from the tag and assembles the unsigned repository, with the
-   previous release carried over. Then it opens a draft release with the
-   changelog section. Download the site:
+   previous release carried over from the live site. That release's packages
+   are signed again with the new ones, so the workflow runs
+   `scripts/repo-verify.sh` on the live site first and stops if it can't
+   fetch it. Then it opens a draft release with the changelog section.
+   Download the site:
    `gh run download RUN_ID --name site-unsigned --dir site`.
 5. Sign it, then check it with nothing but the public key, as
    [signing](signing.md) describes:
@@ -26,8 +29,9 @@
    distribution's directory). Update, reboot, and run
    `hyperfluxctl doctor`, `status` and the apps.
 7. `scripts/repo-publish.sh site` shows the gh-pages commit it would make.
-   `scripts/repo-publish.sh site --push` pushes it and uploads the signed
-   packages and `SHA256SUMS` to the draft release.
+   `scripts/repo-publish.sh site --push` signs `SHA256SUMS`, checks that the
+   draft release is there, pushes the commit and uploads the signed packages
+   to the draft.
 8. Check the draft's assets and notes, then publish it on GitHub.
 
 When the distributions' `openrazer-daemon` moves to a new OpenRazer
@@ -46,7 +50,9 @@ branches, an Ubuntu one from about six weeks before its release date, and
 Debian's testing release. The same run builds and install-tests each
 missing release, plus Fedora Rawhide, the Ubuntu in development and
 Debian unstable. A new release is known to work before it goes on the
-list.
+list. Keep a distribution's releases in order, oldest first: the site's
+`hyperflux-next.sources`, which older guides name, is a copy of the first
+one's file.
 
 When the list needs a change, the weekly workflow opens a pull request
 against `dev`, "Distribution releases to add or drop". It holds what
@@ -54,8 +60,9 @@ against `dev`, "Distribution releases to add or drop". It holds what
 release, a `packaging/containers/BUILD.Containerfile`. That one is copied
 from its distribution's newest, with the new image pinned by digest.
 Dependabot keeps the digest current. The docs are yours.
-`tests/test_docs.py` fails until they name the right releases. Fix them on
-the branch and merge. Then release as above.
+`tests/test_docs.py` and `tests/test_packaging.py` fail until they name the
+right releases and their `.sources` files. Fix them on the branch and
+merge. Then release as above.
 
 The pull request needs a token of its own. One made with the workflow's
 own token starts no checks. Make a fine-grained personal access token for

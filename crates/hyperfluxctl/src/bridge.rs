@@ -64,7 +64,7 @@ pub fn config(required: &[&str]) -> ClientConfig {
 pub fn reach(candidates: &[Candidate], required: &[&str]) -> Reach {
     let mut user_missing = None;
     let mut system_denied = false;
-    let mut last = String::from("no socket to try");
+    let mut last = None;
     for candidate in candidates {
         let mut config = config(required);
         config.peer = candidate.peer;
@@ -75,12 +75,14 @@ pub fn reach(candidates: &[Candidate], required: &[&str]) -> Reach {
                 {
                     user_missing = Some(candidate.path.clone());
                 }
-                if !candidate.per_user
-                    && matches!(error, ClientError::Connect(ErrorKind::PermissionDenied))
-                {
-                    system_denied = true;
+                let denied = !candidate.per_user
+                    && matches!(error, ClientError::Connect(ErrorKind::PermissionDenied));
+                system_denied |= denied;
+                // The system socket is closed to most logins. What went
+                // wrong on the user's own socket says more.
+                if !denied || last.is_none() {
+                    last = Some(describe(&candidate.path, &error));
                 }
-                last = describe(&candidate.path, &error);
                 // A bridge that answered and refused us won't change its
                 // mind on the other socket: it's the same bridge.
                 if matches!(error, ClientError::Bridge(_)) {
@@ -91,7 +93,7 @@ pub fn reach(candidates: &[Candidate], required: &[&str]) -> Reach {
     }
     match user_missing {
         Some(user_socket) if system_denied => Reach::NoAccess { user_socket },
-        _ => Reach::Down(last),
+        _ => Reach::Down(last.unwrap_or_else(|| "no socket to try".into())),
     }
 }
 

@@ -9,7 +9,7 @@ members = [
 # The product version. scripts/set-version changes it here and in the other
 # version locations listed in ARCHITECTURE.md; a test checks they agree.
 [workspace.package]
-version = "1.0.8"
+version = "1.0.9"
 edition = "2024"
 rust-version = "1.95"
 license = "GPL-2.0-only"
@@ -22,8 +22,8 @@ hfx-proto = { path = "crates/hfx-proto" }
 
 # Protocol encoding. raw_value lets the decoder reject unknown and duplicate
 # fields at every level without building a serde_json::Value tree first.
-serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = { version = "=1.0.154", features = ["raw_value"] }
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = { version = "=1.0.157", features = ["raw_value"] }
 
 # Safe syscalls: epoll, netlink, clock_gettime(CLOCK_BOOTTIME), SO_PEERCRED,
 # uid/pid, flock, stat.
@@ -33,8 +33,8 @@ rustix = { version = "=1.1.6", features = ["event", "fs", "net", "process", "tim
 libc = "=0.2.191"
 
 # Route tokens, receiver ids, UHID phys labels, serial fingerprints.
-sha2 = "=0.11.1"
-getrandom = "=0.4.3"
+sha2 = "=0.11.3"
+getrandom = "=0.4.4"
 
 # SIGTERM/SIGINT/SIGQUIT in the daemon and in long-running CLI commands.
 signal-hook = "=0.4.6"
