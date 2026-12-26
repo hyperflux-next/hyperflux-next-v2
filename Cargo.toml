@@ -22,8 +22,8 @@ hfx-proto = { path = "crates/hfx-proto" }
 
 # Protocol encoding. raw_value lets the decoder reject unknown and duplicate
 # fields at every level without building a serde_json::Value tree first.
-serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = { version = "=1.0.154", features = ["raw_value"] }
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = { version = "=1.0.157", features = ["raw_value"] }
 
 # Safe syscalls: epoll, netlink, clock_gettime(CLOCK_BOOTTIME), SO_PEERCRED,
 # uid/pid, flock, stat.
@@ -34,7 +34,7 @@ libc = "=0.2.191"
 
 # Route tokens, receiver ids, UHID phys labels, serial fingerprints.
 sha2 = "=0.11.3"
-getrandom = "=0.4.3"
+getrandom = "=0.4.4"
 
 # SIGTERM/SIGINT/SIGQUIT in the daemon and in long-running CLI commands.
 signal-hook = "=0.4.6"
