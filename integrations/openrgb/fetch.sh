@@ -6,7 +6,7 @@
 # Downloads the OpenRGB release pinned for the given Qt major version (6 is
 # OpenRGB 1.1, 5 is OpenRGB 1.0), checks it against the pinned SHA-256,
 # applies patches/*.patch and leaves the tree in DIR. Running it again with
-# the same pin and patches does nothing.
+# the same pin and patches does nothing. A DIR it didn't make is refused.
 #
 # OPENRGB_ARCHIVE=FILE uses an archive that is already on disk (package
 # builds that download sources themselves). It is checked the same way.
@@ -28,8 +28,13 @@ patches=$(find "$here/patches" -name '*.patch' | LC_ALL=C sort)
 # The stamp names the commit and the exact patch contents. Editing a patch
 # refetches instead of silently keeping a stale tree.
 stamp="$commit $(cat $patches | sha256sum | cut -d' ' -f1)"
-if [ -f "$dest/.hyperflux-next-pin" ] && [ "$(cat "$dest/.hyperflux-next-pin")" = "$stamp" ]; then
-    exit 0
+if [ -f "$dest/.hyperflux-next-pin" ]; then
+    if [ "$(cat "$dest/.hyperflux-next-pin")" = "$stamp" ]; then
+        exit 0
+    fi
+elif [ -e "$dest" ]; then
+    echo "fetch.sh: $dest exists and is not a tree this script made" >&2
+    exit 1
 fi
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/openrgb-fetch.XXXXXX")

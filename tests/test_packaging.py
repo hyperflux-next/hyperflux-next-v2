@@ -81,6 +81,15 @@ def test_openrgb_pin():
     assert f"%global openrgb_commit {openrgb['OPENRGB_QT6_COMMIT']}\n" in spec
 
 
+@pytest.mark.parametrize("name", ["openrazer", "openrgb"])
+def test_fetch_keeps_other_directories(name, tmp_path):
+    note = tmp_path / "note"
+    note.write_text("mine")
+    ran = subprocess.run(["sh", ROOT / f"integrations/{name}/fetch.sh", tmp_path], capture_output=True, text=True)
+    assert ran.returncode == 1 and "not a tree this script made" in ran.stderr
+    assert note.read_text() == "mine"
+
+
 def test_openrgb_plugin_package():
     # Doctor looks for the plugin where the packages put it.
     plugin = re.search(r'OPENRGB_PLUGIN: &str = "(.+)";', read("crates/hfx-proto/src/paths.rs")).group(1)
