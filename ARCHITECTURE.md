@@ -307,7 +307,16 @@ OpenRGB + plugin --/run/user/UID/hyperflux-next-bridge.sock--> hyperflux-next-pr
 ```
 
 Each report is one protocol round trip. The plugin holds a single lease for
-a whole burst (`docs/protocol.md`, "Lighting bursts").
+a whole burst (`docs/protocol.md`, "Lighting bursts"). When OpenRazer or a
+battery query has the device, it asks for the lease again for up to 100 ms,
+since OpenRGB sends a colour once and never checks that it arrived.
+
+OpenRGB reads a device's serial number and layout once, when the plugin
+makes its controller. A device that is asleep gets one when it wakes. The
+plugin keeps the mode and colours of each device by serial number and sets
+them again on the next controller, after a system sleep or a replug, say.
+They go into OpenRGB's profiles too, as the plugin's own part: OpenRGB
+applies a profile only to the devices it lists at that moment.
 
 ### Diagnosis
 

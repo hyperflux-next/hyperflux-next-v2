@@ -116,6 +116,12 @@ To turn the links back on, remove that file and reboot.
   OpenRGB's Server settings. By default the server lists just the devices
   OpenRGB found itself, and a plugin's devices aren't among them (checked
   with OpenRGB 1.1).
+- OpenRGB lists a device on the receiver once it's awake. Touch a
+  sleeping mouse or keyboard and it shows up.
+- An OpenRGB profile saved with a plugin older than 1.0.9 may not reach the
+  receiver's devices when OpenRGB loads it at start. Save the profile again
+  with both devices awake. The profile OpenRGB loads as it exits never
+  reaches them, because OpenRGB unloads its plugins first.
 - The keyboard's own Fn lighting shortcuts change the lighting inside the
   keyboard, and OpenRazer and Polychromatic don't notice. Apply the effect
   again from the app to take control back.

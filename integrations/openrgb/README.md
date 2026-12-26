@@ -34,20 +34,22 @@ can't stand in for the build that way.
   and the snapshot, refreshed with `wait`. For each available route of a
   device in `device_table.hpp`, it builds OpenRGB's `RazerController` and
   `RGBController_Razer` off the GUI thread, because building them talks
-  to the device.
+  to the device. One that is asleep has to wake up first.
 - `route_session.cpp` gives each controller its own connection. The
   controller reaches it through `hidapi.h`, three functions that stand in
-  for hidapi. The session holds the device's lease for a burst of reports.
+  for hidapi. The session holds the device's lease for a burst of reports,
+  and waits a moment for it when someone else has the device.
 - `mirror.cpp` shows each controller in OpenRGB as a plugin API 5 virtual
-  controller and forwards changes back to it.
+  controller and forwards changes back to it. It also remembers what was
+  set, for profiles and for the device's next controller.
 - `plugin.cpp` keeps all of this on the GUI thread and feeds the page
   (`page_model.cpp`, `page_widget.cpp`, `apca.cpp`). It also hides a
   device that OpenRGB already drives itself under the same serial.
 
-There are two patches. The first makes OpenRGB ask keyboards for their
+There are three patches. The first makes OpenRGB ask keyboards for their
 layout the way OpenRazer does, since that's the form the bridge's command
-lists allow. The second stops the first lighting update after a controller
-is created from getting lost.
+lists allow. The other two keep a lighting update from getting lost, right
+after a controller is created and right before it goes.
 
 ## The page
 

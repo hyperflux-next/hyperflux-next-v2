@@ -3,6 +3,7 @@
 #include "discovery.hpp"
 
 #include "device_table.hpp"
+#include "mirror.hpp"
 
 #include "RGBController.h"
 
@@ -20,6 +21,15 @@ using Clock = std::chrono::steady_clock;
 ClientConfig client_config(const char* role, std::vector<std::string> optional)
 {
     return {unique_client_id(std::string("openrgb-") + role), "OpenRGB", {"native-routes"}, std::move(optional)};
+}
+
+bool asleep(const Snapshot& snapshot, const std::string& key)
+{
+    for(const auto& receiver : snapshot.receivers)
+        for(const auto& device : receiver.devices)
+            if(receiver.receiver_id + "/" + device.device_id == key)
+                return device.presence == Presence::Asleep;
+    return false;
 }
 
 } // namespace
@@ -193,7 +203,10 @@ void Discovery::publish(const RouteList& routes, Snapshot snapshot, const Endpoi
 
     for(const auto& [key, route] : wanted)
     {
-        if(known_.contains(key) || stopping())
+        // OpenRGB reads the serial, the firmware version and the key layout
+        // once. A sleeping device would give none of them, so it is built
+        // when it wakes, which the next snapshot tells.
+        if(known_.contains(key) || asleep(*update->snapshot, key) || stopping())
             continue;
         auto made = std::make_unique<RouteController>();
         made->key = key;
@@ -216,6 +229,10 @@ void Discovery::publish(const RouteList& routes, Snapshot snapshot, const Endpoi
             std::lock_guard lock(mutex_);
             building_ = nullptr;
         }
+        // The bridge learns that a device sleeps when a request goes
+        // unanswered, and this may have been that request.
+        if(made->controller && made->session->found_asleep() && trimmed(made->controller->GetSerial()).empty())
+            continue;
         known_[key] = *route->token;
         update->added.push_back(std::move(made));
     }

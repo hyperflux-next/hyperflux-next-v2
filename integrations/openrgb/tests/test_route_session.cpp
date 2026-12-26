@@ -5,13 +5,9 @@
 
 #include "check.hpp"
 
+#include "fake_bridge.hpp"
 #include "hidapi.h"
 #include "route_session.hpp"
-
-#include <hyperflux/wire.hpp>
-
-#include <sys/socket.h>
-#include <unistd.h>
 
 #include <thread>
 #include <vector>
@@ -26,32 +22,12 @@ namespace
 
 constexpr const char* token = "3f9a6c1e8b2d47f0a5c3e9b1d6f2a8c4e7b0d3f6a9c2e5b8d1f4a7c0e3b6d9f2";
 
-bool read_exact(int fd, char* data, std::size_t size)
-{
-    for(std::size_t got = 0; got < size;)
-    {
-        const ssize_t n = ::recv(fd, data + got, size - got, 0);
-        if(n <= 0)
-            return false;
-        got += static_cast<std::size_t>(n);
-    }
-    return true;
-}
-
-void write_frame(int fd, const std::string& payload)
-{
-    const auto size = static_cast<std::uint32_t>(payload.size());
-    std::string frame {static_cast<char>(size >> 24), static_cast<char>(size >> 16), static_cast<char>(size >> 8),
-                       static_cast<char>(size)};
-    ::send(fd, (frame + payload).data(), frame.size() + payload.size(), MSG_NOSIGNAL);
-}
-
 class FakeBridge
 {
 public:
     enum class Transact { Matched, NotSent, Hang, Hangup };
 
-    std::atomic<bool> busy {false};
+    std::atomic<int> busy {0}; // this many times
     std::atomic<Transact> transact {Transact::Matched};
     std::atomic<int> connects {0};
 
@@ -68,7 +44,9 @@ public:
             int fds[2];
             ::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, fds);
             ++connects;
-            threads_.emplace_back([this, fd = fds[1]] { serve(fd); });
+            threads_.emplace_back(
+                [this, fd = fds[1]]
+                { serve(fd, [this](const auto& request, auto& result) { return answer(request, result); }); });
             return Client::handshake(fds[0], {"openrgb-test", "OpenRGB", {"native-routes"}, {}, 2000ms});
         };
     }
@@ -93,43 +71,29 @@ public:
     }
 
 private:
-    void serve(int fd)
+    Reply answer(const wire::Json& request, wire::Json& result)
     {
-        unsigned char prefix[4];
-        while(read_exact(fd, reinterpret_cast<char*>(prefix), 4))
+        const auto method = request["method"].get<std::string>();
         {
-            std::string payload((std::size_t {prefix[0]} << 24) | (prefix[1] << 16) | (prefix[2] << 8) | prefix[3], '\0');
-            if(!read_exact(fd, payload.data(), payload.size()))
-                break;
-            const auto request = wire::Json::parse(payload);
-            const auto method = request["method"].get<std::string>();
-            {
-                std::lock_guard lock(mutex_);
-                log_.emplace_back(method, Clock::now());
-            }
-            wire::Json result = wire::Json::object();
-            if(method == "hello")
-                result = {{"version", 1}, {"server_instance_id", "bridge-test"}, {"bridge_version", "1.0.0"},
-                          {"features", {"native-routes"}}};
-            else if(method == "acquire-lease" && busy)
-                result = {{"outcome", "busy"}, {"lease_id", nullptr}, {"expires_ms", nullptr}, {"holder", "OpenRazer"}};
-            else if(method == "acquire-lease")
-                result = {{"outcome", "granted"}, {"lease_id", "lease-1"}, {"expires_ms", "99"}, {"holder", nullptr}};
-            else if(method == "transact" && transact == Transact::Hang)
-                continue;
-            else if(method == "transact" && transact == Transact::Hangup)
-                break;
-            else if(method == "transact" && transact == Transact::NotSent)
-                result = {{"outcome", "not-sent"}, {"response", nullptr}, {"code", "HFX-109"}};
-            else if(method == "transact")
-            {
-                auto response = wire::parse_report(request["params"]["report"].get<std::string>()).value();
-                response[0] = 0x02;
-                result = {{"outcome", "matched"}, {"response", wire::hex(response)}, {"code", nullptr}};
-            }
-            write_frame(fd, wire::Json {{"id", request["id"]}, {"result", result}}.dump());
+            std::lock_guard lock(mutex_);
+            log_.emplace_back(method, Clock::now());
         }
-        ::close(fd);
+        if(method == "hello")
+            result = {{"version", 1}, {"server_instance_id", "bridge-test"}, {"bridge_version", "1.0.0"},
+                      {"features", {"native-routes"}}};
+        else if(method == "acquire-lease" && busy-- > 0)
+            result = {{"outcome", "busy"}, {"lease_id", nullptr}, {"expires_ms", nullptr}, {"holder", "OpenRazer"}};
+        else if(method == "acquire-lease")
+            result = {{"outcome", "granted"}, {"lease_id", "lease-1"}, {"expires_ms", "99"}, {"holder", nullptr}};
+        else if(method == "transact" && transact == Transact::Hang)
+            return Reply::Ignore;
+        else if(method == "transact" && transact == Transact::Hangup)
+            return Reply::HangUp;
+        else if(method == "transact" && transact == Transact::NotSent)
+            result = {{"outcome", "not-sent"}, {"response", nullptr}, {"code", "HFX-109"}};
+        else if(method == "transact")
+            result = matched(request, 0x02);
+        return Reply::Send;
     }
 
     std::mutex mutex_;
@@ -174,14 +138,26 @@ void refused_report_frees_device()
     CHECK(bridge.methods() == (List {"hello", "acquire-lease", "transact", "release-lease"}));
 }
 
+void busy_device_is_asked_again()
+{
+    FakeBridge bridge;
+    bridge.busy = 3;
+    RouteSession session(bridge.connector(), token);
+    CHECK(session.exchange(query(0x80)));
+}
+
 void busy_device_left_alone()
 {
     FakeBridge bridge;
-    bridge.busy = true;
+    bridge.busy = 1'000;
     RouteSession session(bridge.connector(), token);
+    const auto started = Clock::now();
     CHECK(!session.exchange(query(0x80)));
-    using List = std::vector<std::string>;
-    CHECK(bridge.methods() == (List {"hello", "acquire-lease"}));
+    const auto asked = bridge.methods().size();
+    CHECK(asked > 3 && Clock::now() - started < 1000ms);
+    // Whoever has it keeps it. The rest of the frame doesn't wait as well.
+    CHECK(!session.exchange(query(0x80)));
+    CHECK(bridge.methods().size() == asked + 1);
 }
 
 void no_resend_after_disconnect()
@@ -234,6 +210,7 @@ int main()
 {
     a_burst_holds_one_lease();
     refused_report_frees_device();
+    busy_device_is_asked_again();
     busy_device_left_alone();
     no_resend_after_disconnect();
     interrupt_ends_a_stuck_exchange();
