@@ -304,13 +304,19 @@ def test_rpm_module_requirements():
             dropped = re.search(exclude, f"(kmod({module}.ko) if kernel)") is not None
             assert dropped, module
 
+
 def test_rpm_driver_update():
-    # The DKMS version is OpenRazer's, not ours, so an update has to drop
-    # the old build itself before adding the new sources.
+    # The DKMS version is OpenRazer's, not ours. An update, or a switch from
+    # OpenRazer's own package, has to drop the old build before adding the new
+    # sources, and only after the old package's %preun: in %posttrans.
     spec = read("packaging/rpm/hyperflux-next-v2.spec")
-    post = spec.split("\n%post openrazer-driver-dkms\n", 1)[1].split("\n%", 1)[0]
-    remove = post.index('if [ "$1" -gt 1 ]; then\n    dkms remove -m openrazer-driver -v %{openrazer_version} --all || :')
-    assert remove < post.index("dkms add")
+    scripts = {name: spec.split(f"\n%{name} openrazer-driver-dkms\n", 1)[1].split("\n%", 1)[0]
+               for name in ("post", "posttrans")}
+    assert "dkms " not in scripts["post"]
+    steps = [scripts["posttrans"].index(f"dkms {step} -m openrazer-driver -v %{{openrazer_version}}")
+             for step in ("remove", "add", "build")]
+    assert steps == sorted(steps)
+
 
 def test_rpm_old_names():
     spec = read("packaging/rpm/hyperflux-next-v2.spec")

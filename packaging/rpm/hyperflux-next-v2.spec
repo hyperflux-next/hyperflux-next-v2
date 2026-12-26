@@ -93,8 +93,9 @@ BuildArch:      noarch
 Requires:       dkms
 Requires:       systemd
 Requires:       %{udev_package}
-Requires(post): dkms
 Requires(post): systemd
+Requires(posttrans): dkms
+Requires(posttrans): systemd
 Requires(preun): dkms
 Provides:       openrazer-kernel-modules-dkms = %{openrazer_version}
 Provides:       hyperflux-openrazer-driver-abi = %{openrazer_version}
@@ -206,17 +207,21 @@ if [ -d /run/systemd/system ]; then
 fi
 
 %post openrazer-driver-dkms
+systemd-sysusers openrazer.conf || :
+if [ -d /run/systemd/system ]; then
+    udevadm control --reload || :
+fi
+
+%posttrans openrazer-driver-dkms
+# DKMS knows the driver by OpenRazer's name and version. An older package of
+# ours and OpenRazer's own can have the same ones, and the %%preun of the
+# package that leaves, which runs after our %%post, deletes them from DKMS.
+# By now it has run. DKMS may still keep modules built from its sources.
 if [ -f /usr/lib/tmpfiles.d/dkms.conf ]; then
     systemd-tmpfiles --create dkms.conf || :
 fi
-systemd-sysusers openrazer.conf || :
-# An update keeps the DKMS version, OpenRazer's, and DKMS would keep the
-# modules it built from the old sources. The old package's %%preun leaves
-# the new registration alone (--rpm_safe_upgrade).
-if [ "$1" -gt 1 ]; then
-    dkms remove -m openrazer-driver -v %{openrazer_version} --all || :
-fi
-dkms add -m openrazer-driver -v %{openrazer_version} --rpm_safe_upgrade || :
+dkms remove -m openrazer-driver -v %{openrazer_version} --all >/dev/null 2>&1 || :
+dkms add -m openrazer-driver -v %{openrazer_version} || :
 # Build for every kernel that has headers, but leave installing to
 # dkms.service at the next boot, as the install guides say.
 for build in /lib/modules/*/build; do
@@ -229,6 +234,8 @@ if [ -d /run/systemd/system ]; then
 fi
 
 %preun openrazer-driver-dkms
+# --rpm_safe_upgrade is for a downgrade to 1.0.8 or older, which add the
+# driver in %%post, before this runs.
 dkms remove -m openrazer-driver -v %{openrazer_version} --all --rpm_safe_upgrade || :
 
 %post full

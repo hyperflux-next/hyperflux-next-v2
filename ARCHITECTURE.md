@@ -1656,6 +1656,11 @@ distribution's OpenRGB loads it, and recommends it instead where the plugin
 needs OpenRGB 1.1 from openrgb.org. Nothing pulls in OpenRGB itself. The
 SDKs ship as source only, and the simulator isn't packaged.
 
+The RPM driver package registers with DKMS in `%posttrans`. OpenRazer's own
+package has the same DKMS name, and the same version when both are at one
+OpenRazer release. When one replaces the other, the leaving package's
+`%preun` deletes that registration after the new one's `%post`.
+
 The code is GPL-2.0-only with SPDX headers. The one third-party notice,
 nlohmann json (MIT), ships with the plugin.
 
