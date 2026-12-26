@@ -1,20 +1,20 @@
 Architectures: amd64
 Codename: stonking
 Components: main
-Date: Sat, 28 Nov 2026 15:49:10 +0000
+Date: Sat, 26 Dec 2026 15:31:42 +0000
 Description: HyperFlux Next V2 packages for Ubuntu
 Label: HyperFlux Next V2
 Origin: HyperFlux Next V2
 Suite: stonking
 MD5Sum:
- 158b0148fe72163ee43c698b83482a44            11532 main/binary-amd64/Packages
- 87726db8d3bfba66f20fbe784c0b1d2d             2924 main/binary-amd64/Packages.gz
+ 141506402a0f02df61640acfedc3cb02            11487 main/binary-amd64/Packages
+ 7f25420f2576dfcdcae55795de562487             2995 main/binary-amd64/Packages.gz
 SHA1:
- eb88030a602bd86a35681eecd8786d203832006f            11532 main/binary-amd64/Packages
- 555ef2515f3b47b7f23475eeed8722f8490f1564             2924 main/binary-amd64/Packages.gz
+ 9975e77738d8f24a345667a39b019c0bd300ccc0            11487 main/binary-amd64/Packages
+ 85facf3b99e750e4ce7a78c985c20a11df0fa9cb             2995 main/binary-amd64/Packages.gz
 SHA256:
- 5256908a18907f7c6d2d140598c8ab7ba8f948a2bb62648452f6ac283733bcf5            11532 main/binary-amd64/Packages
- 1a67105c520e6220e26c2c9e2fa7feee0397bdbf5c654cd21b7b5d33a0304feb             2924 main/binary-amd64/Packages.gz
+ 2cff990a95fb829f8f714692214439f024ad4ad3a29f6ba531399ba072be4254            11487 main/binary-amd64/Packages
+ c7044ad80a74167d148571d73daed4871aa0c6d0a2ad18e0baffba24984da7f6             2995 main/binary-amd64/Packages.gz
 SHA512:
- e48aaeb5967e84eaf6f3f8114efb96d848ed2e671a1c453067f4316f33d5ab2bc7e4cb41ac668a76a82cc435d3e8214df2b59fd3889609805267cfa86c2f8e60            11532 main/binary-amd64/Packages
- 59a8ed50c3f68c5d9a9f34c71b0d8344c29136c205a278b23c416eb9d3b2454257ee16b3d6c66842b111ac8004e4254ea9351557b297d6704467f7efcf6c4222             2924 main/binary-amd64/Packages.gz
+ 24d5fcb07e7b36481a29af9ed8d435c22942ef5bfc6712073d58d3e51ad240d5964ecdf91b7998e71eae02ba17a34548be80cc3fcfdfc74a0fed9b1f57e8b753            11487 main/binary-amd64/Packages
+ 02534ea46ce8f8e41829ebdda1e7cff4f7423f0aabd07566542518a8e07892c175fce3046b4727afc4434c1bb14340f1f33a75218e18ed5eeb9a5a2ff3fd5db3             2995 main/binary-amd64/Packages.gz
