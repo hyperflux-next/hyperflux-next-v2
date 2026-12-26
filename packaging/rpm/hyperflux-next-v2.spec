@@ -229,9 +229,6 @@ for build in /lib/modules/*/build; do
     kernel=${build%/build}
     dkms build -m openrazer-driver -v %{openrazer_version} -k "${kernel##*/}" || :
 done
-if [ -d /run/systemd/system ]; then
-    udevadm control --reload || :
-fi
 
 %preun openrazer-driver-dkms
 # --rpm_safe_upgrade is for a downgrade to 1.0.8 or older, which add the
@@ -300,27 +297,3 @@ fi
 %changelog
 * Sat Nov 28 2026 offalexjackson777-stack <offalexjackson777-stack@users.noreply.github.com> - 1.0.8-1
 - HyperFlux Next V2 1.0.8
-
-* Wed Nov 25 2026 offalexjackson777-stack <offalexjackson777-stack@users.noreply.github.com> - 1.0.7-1
-- HyperFlux Next V2 1.0.7
-
-* Fri Nov 13 2026 offalexjackson777-stack <offalexjackson777-stack@users.noreply.github.com> - 1.0.6-1
-- HyperFlux Next V2 1.0.6
-
-* Thu Nov 12 2026 offalexjackson777-stack <offalexjackson777-stack@users.noreply.github.com> - 1.0.5-1
-- HyperFlux Next V2 1.0.5
-
-* Fri Nov 06 2026 offalexjackson777-stack <offalexjackson777-stack@users.noreply.github.com> - 1.0.4-1
-- HyperFlux Next V2 1.0.4
-
-* Wed Nov 04 2026 offalexjackson777-stack <offalexjackson777-stack@users.noreply.github.com> - 1.0.3-1
-- HyperFlux Next V2 1.0.3
-
-* Fri Oct 30 2026 offalexjackson777-stack <offalexjackson777-stack@users.noreply.github.com> - 1.0.2-1
-- HyperFlux Next V2 1.0.2
-
-* Fri Oct 30 2026 offalexjackson777-stack <offalexjackson777-stack@users.noreply.github.com> - 1.0.1-1
-- HyperFlux Next V2 1.0.1
-
-* Mon Oct 26 2026 offalexjackson777-stack <offalexjackson777-stack@users.noreply.github.com> - 1.0.0-1
-- HyperFlux Next V2 1.0.0
