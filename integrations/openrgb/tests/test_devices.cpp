@@ -187,6 +187,10 @@ void unload_while_drawing()
         CHECK(host.alive == 1 && host.listed.empty());
         shown->SaveMode();
     }
+    // The next Load deletes the last round's, and this host has to be there
+    // for it.
+    MirrorSet next(host);
+    CHECK(host.alive == 0);
 }
 
 // OpenRGB unloads the plugin straight after a suspend profile.
