@@ -46,7 +46,9 @@ branches, an Ubuntu one from about six weeks before its release date, and
 Debian's testing release. The same run builds and install-tests each
 missing release, plus Fedora Rawhide, the Ubuntu in development and
 Debian unstable. A new release is known to work before it goes on the
-list.
+list. Keep a distribution's releases in order, oldest first: the site's
+`hyperflux-next.sources`, which older guides name, is a copy of the first
+one's file.
 
 When the list needs a change, the weekly workflow opens a pull request
 against `dev`, "Distribution releases to add or drop". It holds what
@@ -54,8 +56,9 @@ against `dev`, "Distribution releases to add or drop". It holds what
 release, a `packaging/containers/BUILD.Containerfile`. That one is copied
 from its distribution's newest, with the new image pinned by digest.
 Dependabot keeps the digest current. The docs are yours.
-`tests/test_docs.py` fails until they name the right releases. Fix them on
-the branch and merge. Then release as above.
+`tests/test_docs.py` and `tests/test_packaging.py` fail until they name the
+right releases and their `.sources` files. Fix them on the branch and
+merge. Then release as above.
 
 The pull request needs a token of its own. One made with the workflow's
 own token starts no checks. Make a fine-grained personal access token for

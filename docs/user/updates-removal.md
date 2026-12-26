@@ -56,6 +56,14 @@ you want.
 Name the packages you have. With Core that is `linux` alone. On
 Ubuntu and Fedora, `openrgb-plugin` is there only if you installed it.
 
+## Moving to a new release of your distribution
+
+Fedora's repository file follows the release by itself. Ubuntu's and
+Debian's name one release, and Ubuntu turns repositories like ours off
+while it upgrades. Once [install-apt.md](install-apt.md) lists your new
+release, add the repository again as its step 1 shows, or run the script
+on that page again.
+
 ## Removing Full and keeping Core
 
 Core came in as a dependency of Full, so first mark it as a package you

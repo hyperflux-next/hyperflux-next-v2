@@ -320,6 +320,15 @@ def test_rpm_driver_update():
     assert steps == sorted(steps)
 
 
+def test_apt_sources():
+    # Each release has a sources file of its own, and the guide names it.
+    guide = read("docs/user/install-apt.md")
+    listed = [line.split() for line in read("packaging/releases").splitlines()
+              if line.strip() and not line.startswith("#")]
+    for target, _, suite in listed:
+        assert suite == "-" or f"{target}/{suite}.sources" in guide, suite
+
+
 def test_rpm_old_names():
     spec = read("packaging/rpm/hyperflux-next-v2.spec")
     epoch, version = re.search(r"(?m)^%global old_names (\d+):(\S+)$", spec).groups()

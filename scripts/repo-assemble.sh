@@ -67,8 +67,10 @@ while read -r target release suite; do
             release dists/$suite >dists/$suite.Release && mv dists/$suite.Release dists/$suite/Release"
     printf '%s\n' 'Types: deb' "URIs: $site_url/$target" "Suites: $suite" 'Components: main' \
         'Architectures: amd64' 'Signed-By: /etc/apt/keyrings/hyperflux-next.asc' >"$site/$target/$suite.sources"
-    # The guides' file, for the newest suite: the list has it last.
-    cp "$site/$target/$suite.sources" "$site/$target/hyperflux-next.sources"
+    # The name older guides give. It's for the oldest release, which the
+    # list has first: a newer one takes its packages, and not the reverse.
+    [ -e "$site/$target/hyperflux-next.sources" ] ||
+        cp "$site/$target/$suite.sources" "$site/$target/hyperflux-next.sources"
 done <<<"$releases"
 
 while read -r target release _; do

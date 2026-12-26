@@ -46,14 +46,16 @@ Compare the fingerprints with the ones in the notes of the
 If they differ, stop and remove the file with
 `sudo rm /etc/apt/keyrings/hyperflux-next.asc`.
 
-Then add the repository. Use `ubuntu` or `debian` in the address:
+Then add the repository. Each release has a file of its own, named after its
+codename. For Ubuntu 26.10:
 
 ```sh
 sudo curl --proto '=https' --tlsv1.2 -fL -o /etc/apt/sources.list.d/hyperflux-next.sources \
-  https://hyperflux-next.github.io/hyperflux-next-v2/ubuntu/hyperflux-next.sources
+  https://hyperflux-next.github.io/hyperflux-next-v2/ubuntu/stonking.sources
 ```
 
-Ubuntu's file looks like this:
+On Debian 14 the address ends in `/debian/forky.sources` instead. Ubuntu's
+file looks like this:
 
 ```text
 Types: deb
@@ -63,8 +65,6 @@ Components: main
 Architectures: amd64
 Signed-By: /etc/apt/keyrings/hyperflux-next.asc
 ```
-
-On Debian the address ends in `/debian` and the suite is `forky`.
 
 ## 2. Install
 
