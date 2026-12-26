@@ -14,8 +14,11 @@
    `git tag -s vX.Y.Z -m "HyperFlux Next V2 X.Y.Z"`, `git push origin vX.Y.Z`.
 4. The tag starts `release.yml`. It builds and install-tests all the
    packages from the tag and assembles the unsigned repository, with the
-   previous release carried over. Then it opens a draft release with the
-   changelog section. Download the site:
+   previous release carried over from the live site. That release's packages
+   are signed again with the new ones, so the workflow runs
+   `scripts/repo-verify.sh` on the live site first and stops if it can't
+   fetch it. Then it opens a draft release with the changelog section.
+   Download the site:
    `gh run download RUN_ID --name site-unsigned --dir site`.
 5. Sign it, then check it with nothing but the public key, as
    [signing](signing.md) describes:
@@ -26,8 +29,9 @@
    distribution's directory). Update, reboot, and run
    `hyperfluxctl doctor`, `status` and the apps.
 7. `scripts/repo-publish.sh site` shows the gh-pages commit it would make.
-   `scripts/repo-publish.sh site --push` pushes it and uploads the signed
-   packages and `SHA256SUMS` to the draft release.
+   `scripts/repo-publish.sh site --push` signs `SHA256SUMS`, checks that the
+   draft release is there, pushes the commit and uploads the signed packages
+   to the draft.
 8. Check the draft's assets and notes, then publish it on GitHub.
 
 When the distributions' `openrazer-daemon` moves to a new OpenRazer

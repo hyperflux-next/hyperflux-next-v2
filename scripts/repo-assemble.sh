@@ -6,7 +6,8 @@
 # Lays out the unsigned package repository in SITE from the packages that
 # scripts/package.sh left in DIST/<build>/, for every build in
 # packaging/releases. PREVIOUS is a checkout of the published site. Its
-# current release is carried over so people can go back one version. The
+# current release is carried over so people can go back one version. Those
+# packages get signed again, so check them with repo-verify.sh first. The
 # index files are made with each distribution's own tools, in its
 # container. scripts/repo-sign.sh signs the result.
 
@@ -24,16 +25,15 @@ in_image() { # build command
     "$engine" run --rm -v "$site:/site" -w /site "hyperflux-next-build:$1" bash -euc "$2"
 }
 # Copies DIST/BUILD/PATTERN, plus the previous release's matching files
-# from the same place in PREVIOUS, or from OLD_PLACE there.
-collect() { # build pattern destination [old_place]
+# from the same place in PREVIOUS.
+collect() { # build pattern destination
     mkdir -p "$3"
     # shellcheck disable=SC2086 # the pattern is meant to glob
     cp "$dist/$1"/$2 "$3/"
-    if [ -n "$previous" ] && [ -f "$previous/VERSION" ]; then
+    if [ -n "$previous" ]; then
         local old from=$previous/${3#"$site"/}
         old=$(cat "$previous/VERSION")
-        [ -d "$from" ] || from=${4:+$previous/$4}
-        [ "$old" = "$version" ] || [ -z "$from" ] || [ ! -d "$from" ] ||
+        [ "$old" = "$version" ] || [ ! -d "$from" ] ||
             find "$from" -maxdepth 1 -name "*$old-[0-9]*" -exec cp {} "$3/" \;
     fi
 }
@@ -53,8 +53,7 @@ in_image arch "cd arch && repo-add -q hyperflux-next.db.tar.zst ./*-$version-*.p
 # hashes would hold half of Release itself.
 while read -r target release suite; do
     case $target in ubuntu) name=Ubuntu ;; debian) name=Debian ;; *) continue ;; esac
-    # Before 1.0.4, one pool held the only suite.
-    collect "$target-$release" '*.deb' "$site/$target/pool/$suite/main/h/hyperflux-next-v2" "$target/pool/main/h/hyperflux-next-v2"
+    collect "$target-$release" '*.deb' "$site/$target/pool/$suite/main/h/hyperflux-next-v2"
     in_image "$target-$release" "apt-get update -qq && apt-get install -y -qq apt-utils >/dev/null
         cd $target && mkdir -p dists/$suite/main/binary-amd64
         apt-ftparchive --arch amd64 packages pool/$suite >dists/$suite/main/binary-amd64/Packages

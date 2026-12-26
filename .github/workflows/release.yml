@@ -42,6 +42,8 @@ jobs:
       id-token: write
       attestations: write
     strategy:
+      # One flaky mirror shouldn't cancel the other builds.
+      fail-fast: false
       matrix:
         build: ${{ fromJSON(needs.builds.outputs.builds) }}
     steps:
@@ -81,8 +83,16 @@ jobs:
           path: dist
       - name: Name the package directories by build
         run: for dir in dist/packages-*; do mv "$dir" "dist/${dir#dist/packages-}"; done
+      # Its packages are signed again with the new ones, so they have to be
+      # the ones we signed. repo-verify.sh needs rpmkeys, and apt does better
+      # without Microsoft's repository (ci.yml).
       - name: The published site, to carry its release over
-        run: git clone --quiet --depth 1 --branch gh-pages "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" previous || mkdir previous
+        run: |
+          git clone --quiet --depth 1 --branch gh-pages "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" previous
+          sudo rm -f $(grep -ls packages.microsoft.com /etc/apt/sources.list.d/*)
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq rpm >/dev/null
+          scripts/repo-verify.sh previous --previous
       - name: Assemble the unsigned site
         run: scripts/repo-assemble.sh site dist previous
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

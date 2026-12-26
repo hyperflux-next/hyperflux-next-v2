@@ -20,7 +20,8 @@ version=$(cat "$site/VERSION")
 scripts/repo-verify.sh "$site"
 
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+assets=$(mktemp -d)
+trap 'rm -rf "$work" "$assets"' EXIT
 if git ls-remote --exit-code --heads "$PAGES_REMOTE" gh-pages >/dev/null; then
     git clone --quiet --branch gh-pages --single-branch "$PAGES_REMOTE" "$work"
 else
@@ -43,11 +44,9 @@ if [ "$push" != --push ]; then
     echo "Nothing pushed. Run again with --push to publish."
     exit 0
 fi
-git -C "$work" push origin HEAD:gh-pages
 
 # Release assets are named <build>-<file> (fedora-45-..., arch-...), since
 # every Ubuntu and Debian release builds the same file names.
-assets=$(mktemp -d)
 add() { cp "$2" "$assets/$1-${2##*/}"; }
 while read -r target release suite; do
     case $target in
@@ -60,7 +59,12 @@ while read -r target release suite; do
     for file in "${files[@]}"; do add "$build" "$file"; done
 done < <(grep -v '^#' packaging/releases | grep .)
 (cd "$assets" && sha256sum -- * >SHA256SUMS)
+# Users get the site the moment it's pushed. A key that is locked or in
+# another GNUPGHOME, or a release that is missing or already out, has to
+# stop the script before that.
 gpg --batch --yes --local-user "$SIGNING_KEY!" --armor --detach-sign --output "$assets/SHA256SUMS.asc" "$assets/SHA256SUMS"
+[ "$(gh release view "v$version" --json isDraft --jq .isDraft)" = true ] ||
+    { echo "repo-publish: v$version has no draft release to upload to" >&2; exit 1; }
+git -C "$work" push origin HEAD:gh-pages
 gh release upload "v$version" --clobber "$assets"/*
-rm -rf "$assets"
 echo "Pushed gh-pages and uploaded the signed files to the v$version draft."

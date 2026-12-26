@@ -33,9 +33,12 @@ changes the files.
 
 `repo-verify.sh` imports nothing but the public key from the repository,
 into a throwaway keyring and RPM database. Then it checks all the
-signatures, and the checksums the signed indexes vouch for. Run it before
-publishing (`repo-publish.sh` runs it again too). The weekly workflow runs
-it on the live site.
+signatures, the checksums the signed indexes vouch for, and that
+`SHA256SUMS` lists every file. Run it before publishing (`repo-publish.sh`
+runs it again too). The weekly workflow runs it on the live site, and the
+release workflow before it takes the last release's packages from there. That
+one passes `--previous`, since an extended key makes the site's copy of the
+public key differ from the tree's.
 
 The release workflow also records each package's build provenance with
 GitHub: a signed statement of the workflow run and commit that built the
@@ -61,4 +64,7 @@ don't refresh it by themselves:
 
 Replacing the key works the same way, except that users must trust the
 new one before the first release signed with it. Publish it one release
-ahead, with both fingerprints in that release's notes.
+ahead, with both fingerprints in that release's notes. The first release
+with the new key can't carry the one before it over, since `repo-verify.sh`
+takes signatures by the current `SIGNING_KEY` and no other. Take that step
+out of `release.yml` for that release.
