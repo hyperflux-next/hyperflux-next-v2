@@ -56,7 +56,7 @@ index 1f07618..09e18c8 100644
          result = 1;
      }
 diff --git a/driver/razerkbd_driver.c b/driver/razerkbd_driver.c
-index f7b55c5..97c63e6 100644
+index fe1c025..eacda88 100644
 --- a/driver/razerkbd_driver.c
 +++ b/driver/razerkbd_driver.c
 @@ -452,7 +452,7 @@ static int __razer_send_payload(struct razer_kbd_device *device, struct razer_re
@@ -69,7 +69,7 @@ index f7b55c5..97c63e6 100644
          return err;
      }
 diff --git a/driver/razermouse_driver.c b/driver/razermouse_driver.c
-index 1b96537..6c23779 100644
+index 07a1cf3..db45461 100644
 --- a/driver/razermouse_driver.c
 +++ b/driver/razermouse_driver.c
 @@ -139,7 +139,7 @@ static int __razer_send_payload(struct razer_mouse_device *device, struct razer_

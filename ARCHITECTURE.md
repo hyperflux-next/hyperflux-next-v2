@@ -1569,7 +1569,9 @@ differing `serial_sha256` is the one thing that keeps the copy.
 
 The patched drivers publish `serial_sha256` (patch 0003). The bridge has no
 access to `device_serial`, and no need for the serial itself. Serials are
-short, so the hash isn't strong secrecy. Patch 0002 makes the drivers ask
+short, so the hash isn't strong secrecy. The bridge reads it while the
+driver's probe may still be running, so the probe sets the driver data
+before it creates any file. Patch 0002 makes the drivers ask
 `hid_is_usb()` before treating a device as USB, since uhid lets whoever can
 write `/dev/uhid` pick the bus. It's a separate patch so it can go upstream
 on its own.
