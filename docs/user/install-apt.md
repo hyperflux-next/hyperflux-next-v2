@@ -24,9 +24,10 @@ curl -fsSL https://hyperflux-next.github.io/hyperflux-next-v2/install.sh | sh
 
 With Full it also installs `linux-headers-generic` on Ubuntu or
 `linux-headers-amd64` on Debian. apt lists the packages and asks before
-installing them. The optional OpenRGB plugin for Ubuntu is left to you
-([the OpenRGB page](#the-openrgb-page)). For Core, end the line with
-`sh -s -- --core`.
+installing them. If your kernel ends up without headers, the script says so
+at the end, and step 2 has the reason. The optional OpenRGB plugin for
+Ubuntu is left to you ([the OpenRGB page](#the-openrgb-page)). For Core, end
+the line with `sh -s -- --core`.
 
 ## 1. Add the repository
 
@@ -78,6 +79,11 @@ Full builds OpenRazer's kernel drivers with DKMS, which needs your
 kernel's headers. `linux-headers-generic` on Ubuntu and
 `linux-headers-amd64` on Debian follow the standard kernels. Core needs
 none.
+
+On Debian, update the whole system first with `sudo apt full-upgrade`, and
+reboot if that brought a new kernel. Debian 14 keeps headers for its newest
+kernel alone. If yours is older, the driver is built for a kernel you don't
+have, and Doctor reports [HFX-401](troubleshooting.md#hfx-401).
 
 ```sh
 sudo apt update

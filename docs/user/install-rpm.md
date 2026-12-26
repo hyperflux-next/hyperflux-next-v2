@@ -27,8 +27,10 @@ Along with Full it installs `kernel-devel` on Fedora and
 (step 3 says why). dnf asks whether to import the project key for the
 package list, as step 2 explains: answer `y`. If
 OpenRazer's own `openrazer-kernel-modules-dkms` is installed, dnf replaces
-it and zypper asks you how to solve the conflict. For Core, end the line
-with `sh -s -- --core`.
+it and zypper asks you how to solve the conflict. The script doesn't update
+the system. If your kernel is older than the headers it got, it says so at
+the end and names the command. For Core, end the line with
+`sh -s -- --core`.
 
 ## 1. Add the repository
 
@@ -199,10 +201,11 @@ reboot, then enable the units.
 
 On Aeon and Kalpa, everything happens in a new snapshot, which starts at
 the next boot. Note your user id first (`id -u`), because inside the
-snapshot's shell you are root:
+snapshot's shell you are root. `--continue` keeps an update that is already
+waiting for that boot:
 
 ```sh
-sudo transactional-update shell
+sudo transactional-update --continue shell
 ```
 
 In the shell that opens, with your own id in place of 1000:
