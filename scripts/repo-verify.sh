@@ -22,7 +22,7 @@ gpg --batch --quiet --import "$KEY_FILE"
 fail() { echo "repo-verify: $*" >&2; exit 1; }
 
 verify() { # signature [data]
-    gpg --batch --status-fd 1 --verify "$@" 2>/dev/null | grep -q "^\[GNUPG:\] VALIDSIG $SIGNING_KEY " ||
+    grep -q "^\[GNUPG:\] VALIDSIG $SIGNING_KEY " < <(gpg --batch --status-fd 1 --verify "$@" 2>/dev/null) ||
         fail "$1 isn't a good signature by $SIGNING_KEY"
 }
 
@@ -54,7 +54,7 @@ rpmkeys --dbpath "$rpmdb" --import "$KEY_FILE"
 for repo in "$site"/fedora/*/x86_64 "$site"/opensuse/*/x86_64; do
     verify "$repo/repodata/repomd.xml.asc" "$repo/repodata/repomd.xml"
     for rpm in "$repo"/packages/*.rpm; do
-        rpmkeys --dbpath "$rpmdb" --checksig "$rpm" | grep -q ': digests signatures OK$' ||
+        grep -q ': digests signatures OK$' < <(rpmkeys --dbpath "$rpmdb" --checksig "$rpm") ||
             fail "$rpm isn't signed by the project key"
     done
 done

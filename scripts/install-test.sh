@@ -56,7 +56,7 @@ arch)
     # 4 is pacman's question about that, which --noconfirm answers with no.
     swap() { if [ -f "$1" ]; then add --ask 4 "$@"; else get --ask 4 "$@"; fi; }
     remove() { pacman -Rns --noconfirm "$@"; }
-    installed() { pacman -Qq | grep -qx "$1"; } # -Q alone also matches what a package provides
+    installed() { grep -qx "$1" < <(pacman -Qq); } # -Q alone also matches what a package provides
     contents() { pacman -Qlq "$1"; }
     daemon_version() { pacman -Q openrazer-daemon | awk '{print $2}'; }
     pacman -Syu --noconfirm
@@ -68,7 +68,7 @@ ubuntu | debian)
     add() { get "$@"; }
     swap() { get "$@"; }
     remove() { apt-get purge -y "$@"; }
-    installed() { dpkg-query -W -f '${Status}' "$1" 2>/dev/null | grep -q '^install ok installed'; }
+    installed() { grep -q '^install ok installed' < <(dpkg-query -W -f '${Status}' "$1" 2>/dev/null); }
     contents() { dpkg-query -L "$1"; }
     daemon_version() { dpkg-query -W -f '${Version}' openrazer-daemon; }
     # Maintainer scripts must not start services. This makes any try fail.
@@ -137,7 +137,7 @@ built() { # module version: build it for every kernel and check the result
 }
 
 no_enabled_units() {
-    if find /etc/systemd -name '*hyperflux*' | grep -q .; then fail "installing enabled a unit"; fi
+    if grep -q . < <(find /etc/systemd -name '*hyperflux*'); then fail "installing enabled a unit"; fi
 }
 
 within() { # seconds command...: whether the command succeeds in time
@@ -269,11 +269,11 @@ openrgb_loads_plugin() {
 echo "== Core"
 add "$(pkg linux)"
 no_enabled_units
-if command -v dkms >/dev/null && dkms status | grep -q .; then fail "Core registered a DKMS module"; fi
+if command -v dkms >/dev/null && grep -q . < <(dkms status); then fail "Core registered a DKMS module"; fi
 getent group hyperflux >/dev/null || fail "no hyperflux group"
 for user in hyperflux-next hyperflux-keeper; do
     getent passwd "$user" >/dev/null || fail "no $user user"
-    id -nG "$user" | tr ' ' '\n' | grep -qx hyperflux || fail "$user isn't in the hyperflux group"
+    grep -qx hyperflux < <(id -nG "$user" | tr ' ' '\n') || fail "$user isn't in the hyperflux group"
 done
 for file in /usr/bin/hyperfluxctl "$bridge_bin" "$keeper_bin" "$proxy_bin" "$rules/99-hyperflux-next.rules" \
     /usr/lib/modules-load.d/hyperflux-next.conf /usr/lib/sysusers.d/hyperflux-next.conf \
@@ -285,7 +285,7 @@ for file in /usr/bin/hyperfluxctl "$bridge_bin" "$keeper_bin" "$proxy_bin" "$rul
 done
 # From the package's file list: container images often skip man pages.
 contents hyperflux-next-v2-linux | grep '^/usr/share/man/man1/hyperfluxctl\.1' >/dev/null || fail "the man page is missing"
-hyperfluxctl --version | grep -qF "$version" || fail "hyperfluxctl doesn't report $version"
+grep -qF "$version" < <(hyperfluxctl --version) || fail "hyperfluxctl doesn't report $version"
 [ "$("$bridge_bin" --version)" = "$version" ] || fail "the bridge doesn't report $version"
 [ "$("$keeper_bin" --version)" = "$version" ] || fail "the keeper doesn't report $version"
 [ "$("$proxy_bin" --version)" = "$version" ] || fail "the proxy doesn't report $version"

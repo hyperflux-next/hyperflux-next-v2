@@ -37,7 +37,7 @@ inside() {
         ;;
     ubuntu | debian)
         tar -xzf "$tarball"
-        cp -r "$src/packaging/debian" "$src/debian"
+        cp -R "$src/packaging/debian" "$src/debian"
         apt-get update
         # No -dbgsym packages: the Rust binaries ship stripped.
         (cd "$src" && DEBIAN_FRONTEND=noninteractive apt-get build-dep -y ./ &&

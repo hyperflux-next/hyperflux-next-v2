@@ -23,7 +23,7 @@ grep -v 'stroke=' icon.svg | rsvg-convert -w 180 -h 180 -b '#040805' -o apple-to
 
 site=$(sed -n 's#^SITE_URL ?= https://##p' ../../Makefile)
 sed "s#@SITE@#$site#" preview.html >"$tmp/preview.html"
-cp -r fonts icon.svg "$tmp/"
+cp -R fonts icon.svg "$tmp/"
 mkdir "$tmp/profile"
 firefox --headless --no-remote --profile "$tmp/profile" --window-size=1280,640 \
     --screenshot "$tmp/preview.png" "file://$tmp/preview.html" 2>/dev/null
