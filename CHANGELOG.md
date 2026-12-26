@@ -2,6 +2,65 @@
 
 Each section is also the release's notes on GitHub.
 
+## 1.0.9
+
+Reboot after updating Full. The OpenRazer driver changes, and Doctor
+reports HFX-401 until the reboot. Core needs no reboot, but the new bridge
+runs only after a restart, and until then Doctor reports HFX-214.
+
+On Fedora, Full 1.0.8 installed over OpenRazer's own driver package left
+no driver. Updating to 1.0.9 and rebooting brings it back.
+
+### Added
+
+- 15 more devices that Synapse pairs with the receiver. OpenRazer drives
+  ten of them.
+- Doctor says when no receiver is attached or nothing is paired.
+- Doctor names a device that isn't supported yet, and a bridge older than
+  its package.
+- `install.sh` says when the kernel has no headers for the OpenRazer
+  driver.
+- Each Ubuntu and Debian release has a repository file of its own.
+
+### Changed
+
+- On Debian, Full recommends the OpenRGB plugin, so a new OpenRGB can't
+  keep Full out.
+- `hyperfluxctl support-bundle --preview` prints the bundle itself.
+- The removal guide gives OpenRazer its own driver back when Full goes.
+
+### Fixed
+
+- Plugging in a wired keyboard could crash the kernel when the same model
+  was paired.
+- A mouse that woke for a second or two could stop openrazer-daemon adding
+  devices.
+- OpenRGB could crash on quit while something drew.
+- OpenRGB profiles never reached the receiver's devices.
+- A device asleep when OpenRGB started got a broken entry.
+- A colour OpenRGB sent while OpenRazer had the device was lost.
+- Doctor said ready without a receiver, or with OpenRazer's drivers not
+  loaded.
+- A device the bridge doesn't know hid the other device on the receiver.
+- A sleeping keyboard could show as online for as long as it slept.
+- Batteries and charging stood still while an app drew without a pause.
+- The keyboard's requests got slower after every quiet minute.
+- A replugged receiver could be missed when it got its old hidraw numbers.
+- `hyperfluxctl report` lost the capture when no device could be measured.
+- `hyperfluxctl watch` kept running after the program reading it quit.
+- The Python SDK took a reply in two pieces for a closed connection.
+- On Aeon and Kalpa, `install.sh` dropped an update waiting for the next
+  boot.
+- On Debian and Ubuntu, systemd didn't see Core's updated services until
+  a reload.
+
+### Signing key
+
+Same key as 1.0.0:
+
+- primary: `2068 74CA DD1B 64B3 2483  E2A8 5FC5 921D E97A F7AA`
+- signing subkey: `69F3 5BC0 4765 FB65 A86C  D4C9 3E3C 3891 CB26 21D9`
+
 ## 1.0.8
 
 Reboot after updating Full. The OpenRazer driver moves to 3.12.5, and the
