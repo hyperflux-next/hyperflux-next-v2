@@ -361,9 +361,13 @@ class Client:
             raise
 
     def _read(self, size):
-        data = self._sock.recv(size, socket.MSG_WAITALL)
-        if len(data) < size:
-            raise ProtocolError("the bridge closed the connection")
+        # With a timeout set the socket doesn't block, and MSG_WAITALL waits for nothing.
+        data = b""
+        while len(data) < size:
+            part = self._sock.recv(size - len(data))
+            if not part:
+                raise ProtocolError("the bridge closed the connection")
+            data += part
         return data
 
 
