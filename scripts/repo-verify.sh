@@ -31,7 +31,7 @@ verify() { # signature [data]
 verify "$site/SHA256SUMS.asc" "$site/SHA256SUMS"
 (cd "$site" && sha256sum --quiet -c SHA256SUMS) || fail "SHA256SUMS doesn't match"
 extra=$(cd "$site" && find . -path ./.git -prune -o -type f ! -path './SHA256SUMS*' ! -path ./.nojekyll -printf '%P\n' |
-    grep -vxFf <(cut -c67- SHA256SUMS) || true)
+    { grep -vxFf <(cut -c67- SHA256SUMS) || true; })
 [ -z "$extra" ] || fail "SHA256SUMS doesn't list $extra"
 
 for package in "$site"/arch/*.pkg.tar.zst "$site"/arch/hyperflux-next.db "$site"/arch/hyperflux-next.files; do
