@@ -422,8 +422,14 @@ fn stale_answer_reread() {
     let on = (&token, &lease);
     let stale = bench(&mut c, on, BenchQuery::Battery, (2000, 0, 9), false).unwrap();
     assert_eq!(stale.get_interval_us, 1000);
-    let second = |s: &BenchSample| (s.outcome, s.status, s.gets) == (BenchOutcome::Ok, Some(2), 2);
-    assert!(stale.samples.iter().all(second), "{stale:?}");
+    // On a busy machine the first read can come after the answer: one get,
+    // and no stale answer to skip. One get before 3 ms took the stale one.
+    let right = |s: &BenchSample| {
+        (s.outcome, s.status) == (BenchOutcome::Ok, Some(2))
+            && (s.gets == 2 || s.gets == 1 && s.elapsed_us >= 3000)
+    };
+    assert!(stale.samples.iter().all(right), "{stale:?}");
+    assert!(stale.samples.iter().any(|s| s.gets == 2), "{stale:?}");
     // With 10 ms between reads it would be 12 ms.
     assert!(median_us(&stale) < 8000, "{stale:?}");
 }
