@@ -96,17 +96,19 @@ def test_openrgb_plugin_package():
     assert f"plugin={plugin}\n" in read("scripts/install-test.sh")
     spec = read("packaging/rpm/hyperflux-next-v2.spec")
     assert f"\n%{{_prefix}}{plugin.removeprefix('/usr')}\n" in spec
-    # Full depends on it where the distribution's own OpenRGB loads it, and
-    # only recommends it where it needs OpenRGB 1.1 from openrgb.org.
+    # Full depends on it on Arch, whose plugin package takes any OpenRGB.
+    # Elsewhere it's a recommendation, so an OpenRGB the plugin wasn't built
+    # for can't keep Full out.
     pkgbuild = read("packaging/arch/PKGBUILD")
     full = pkgbuild.split("package_hyperflux-next-v2-full() {", 1)[1].split("\n}", 1)[0]
     assert '"hyperflux-next-v2-openrgb-plugin=$pkgver-$pkgrel"' in full
-    rules = read("packaging/debian/rules")
-    assert "PLUGIN := hyperflux-next-v2-openrgb-plugin (= $(DEB_VERSION))" in rules
-    assert "hfx:Full-Depends=$(PLUGIN)" in rules and "hfx:Full-Recommends=$(PLUGIN)" in rules
+    control = read("packaging/debian/control").split("\nPackage: hyperflux-next-v2-full\n", 1)[1].split("\n\n", 1)[0]
+    assert "\nRecommends: hyperflux-next-v2-openrgb-plugin (= ${source:Version})\n" in control
+    assert "openrgb-plugin" not in control.split("\nRecommends:", 1)[0]
     # The plugin needs the OpenRGB series it was built for: Debian's 1.0, or a 1.1.
-    assert "hfx:OpenRGB=openrgb (>= 1.0), openrgb (<< 1.1~)" in rules
-    assert "hfx:OpenRGB=openrgb (>= 1.1), openrgb (<< 1.2~)" in rules
+    rules = read("packaging/debian/rules")
+    assert "OPENRGB_RANGE := openrgb (>= 1.0), openrgb (<< 1.1~)" in rules
+    assert "OPENRGB_RANGE := openrgb (>= 1.1), openrgb (<< 1.2~)" in rules
     assert re.search(r"(?m)^Recommends:\s+hyperflux-next-v2-openrgb-plugin = %\{version\}-%\{release\}$", spec)
     assert re.search(r"(?m)^Requires:\s+\(openrgb >= 1\.1 with openrgb < 1\.2~\)$", spec)
 

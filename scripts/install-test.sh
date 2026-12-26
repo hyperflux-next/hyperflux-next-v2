@@ -22,7 +22,10 @@ openrazer=3.12.5
 # version string and nothing else, and Arch, Debian and Ubuntu ship 3.12.4.
 daemons=("$openrazer" 3.12.4)
 group=plugdev
-stock=(openrazer-daemon python3-openrazer)
+stock=(openrazer-daemon python3-openrazer) stock_driver=openrazer-driver-dkms
+# Whose OpenRGB loads the plugin: the distribution's own, openrgb.org's
+# (official) or none. The packages that come with it are removed at the end.
+openrgb=own openrgb_pkgs=(openrgb)
 units=/usr/lib/systemd/system rules=/usr/lib/udev/rules.d
 # Fedora and openSUSE put the bridge, the keeper and the proxy in libexec,
 # for SELinux (Makefile, LIBEXECDIR).
@@ -48,6 +51,9 @@ arch)
     group=openrazer stock=(openrazer-daemon python-openrazer)
     get() { pacman -S --noconfirm --needed "$@"; }
     add() { pacman -U --noconfirm "$@"; }
+    # swap also removes the packages that conflict, as people are told to.
+    # 4 is pacman's question about that, which --noconfirm answers with no.
+    swap() { if [ -f "$1" ]; then add --ask 4 "$@"; else get --ask 4 "$@"; fi; }
     remove() { pacman -Rns --noconfirm "$@"; }
     installed() { pacman -Qq | grep -qx "$1"; } # -Q alone also matches what a package provides
     contents() { pacman -Qlq "$1"; }
@@ -58,7 +64,8 @@ arch)
 ubuntu | debian)
     export DEBIAN_FRONTEND=noninteractive
     get() { apt-get install -y --no-install-recommends "$@"; }
-    add() { apt-get install -y --no-install-recommends "$@"; }
+    add() { get "$@"; }
+    swap() { get "$@"; }
     remove() { apt-get purge -y "$@"; }
     installed() { dpkg-query -W -f '${Status}' "$1" 2>/dev/null | grep -q '^install ok installed'; }
     contents() { dpkg-query -L "$1"; }
@@ -67,17 +74,20 @@ ubuntu | debian)
     printf '#!/bin/sh\nexit 101\n' >/usr/sbin/policy-rc.d
     chmod 0755 /usr/sbin/policy-rc.d
     apt-get update
-    if [ "$target" = ubuntu ]; then
-        get linux-headers-generic
+    if [ "$target" = ubuntu ]; then get linux-headers-generic; else get linux-headers-amd64; fi
+    # Ubuntu 26.10's is from before 1.0.
+    if dpkg --compare-versions "$(apt-cache show --no-all-versions openrgb | sed -n 's/^Version: //p')" lt 1.0~; then
+        openrgb=official openrgb_pkgs+=(libhidapi-hotplug-hidraw0 libhidapi-hotplug-libusb0)
         official=("4c12ad429aad50b6e38ff7a04be37268a2401b76884d4067f70ed9df37ebbd2d $hidapi_org/libhidapi-hotplug-hidraw0_0.15.0-1_trixie_amd64.deb"
             "ff4c563d396a80acd876454bf831af3e6578e4bd1d0b5b47990f75e6577450a6 $hidapi_org/libhidapi-hotplug-libusb0_0.15.0-1_trixie_amd64.deb"
             "45d1ecf6a5d7b8e309ec6edd45a5759eac4eff14101ed210a87b88d121747d25 $openrgb_org/openrgb_1.1_amd64_trixie_8e16de2.deb")
-    else
-        get linux-headers-amd64
     fi
     ;;
 fedora | opensuse)
+    stock_driver="openrazer-kernel-modules-dkms"
     if [ "$target" = fedora ]; then
+        openrgb=official openrgb_pkgs+=(hidapi-hotplug)
+        swap() { get --allowerasing "$@"; }
         get() { dnf install -y --setopt=install_weak_deps=False "$@"; }
         remove() { dnf remove -y "$@"; }
         # OpenRazer's own repository, built for each Fedora release.
@@ -86,6 +96,8 @@ fedora | opensuse)
             "769a625caf492d8dfdf6b68223c8146ac7bb4ec3bcdafe1c54be39a767f62739 $openrgb_org/openrgb_1.1_x86_64_f44_8e16de2.rpm")
         get kernel-devel
     else
+        openrgb=none openrgb_pkgs=()
+        swap() { get --force-resolution "$@"; }
         get() { zypper --non-interactive install --no-recommends --allow-unsigned-rpm "$@"; }
         remove() { zypper --non-interactive remove "$@"; }
         repos=/etc/zypp/repos.d obs=openSUSE_Tumbleweed
@@ -300,11 +312,10 @@ no_enabled_units
 bridge_on_simulator
 
 echo "== Full with the stock OpenRazer"
-case $target in
-# Full depends on the plugin package where the distribution's OpenRGB loads it.
-arch | debian) add "$(pkg openrazer-driver-dkms)" "$(pkg full)" "$(pkg openrgb-plugin)" ;;
-*) add "$(pkg openrazer-driver-dkms)" "$(pkg full)" ;;
-esac
+full=("$(pkg openrazer-driver-dkms)" "$(pkg full)")
+# Arch's Full depends on the plugin package. The others recommend it.
+[ "$target" != arch ] || full+=("$(pkg openrgb-plugin)")
+add "${full[@]}"
 case $target in
 arch | ubuntu | debian) get "${stock[@]}" ;;
 *)
@@ -320,9 +331,7 @@ arch | ubuntu | debian) get "${stock[@]}" ;;
     ;;
 esac
 no_enabled_units
-for name in openrazer-driver-dkms openrazer-kernel-modules-dkms; do
-    if installed "$name"; then fail "the distribution's $name was installed next to Full"; fi
-done
+if installed "$stock_driver"; then fail "the distribution's $stock_driver was installed next to Full"; fi
 daemon=$(daemon_version) checked=
 for known in "${daemons[@]}"; do
     case $daemon in
@@ -348,26 +357,20 @@ done
 
 echo "== OpenRGB plugin"
 ours=(hyperflux-next-v2-full hyperflux-next-v2-openrazer-driver-dkms hyperflux-next-v2-linux)
-case $target in
-arch | debian)
-    [ -f "$plugin" ] || fail "Full didn't bring $plugin"
+case $openrgb in
+own)
     get openrgb
-    stock+=(openrgb)
+    [ "$target" = arch ] || add "$(pkg openrgb-plugin)"
     ;;
-ubuntu | fedora)
+official)
     [ ! -e "$plugin" ] || fail "Full installed $plugin without OpenRGB 1.1"
     if add "$(pkg openrgb-plugin)" >/dev/null 2>&1; then
         fail "the plugin package installed next to the distribution's own OpenRGB"
     fi
     official_openrgb
     add "$(pkg openrgb-plugin)"
-    if [ "$target" = ubuntu ]; then
-        stock+=(openrgb libhidapi-hotplug-hidraw0 libhidapi-hotplug-libusb0)
-    else
-        stock+=(openrgb hidapi-hotplug)
-    fi
     ;;
-opensuse)
+none)
     [ -z "$(pkg openrgb-plugin)" ] || fail "an openrgb-plugin package was built for openSUSE, which has no OpenRGB for it"
     [ ! -e "$plugin" ] || fail "$plugin is installed"
     ;;
@@ -378,7 +381,7 @@ if [ -e "$plugin" ]; then
 fi
 
 echo "== Removal"
-remove "${stock[@]}" "${ours[@]}"
+remove "${stock[@]}" "${openrgb_pkgs[@]}" "${ours[@]}"
 # pacman -Rns may take dkms itself away. Look at what DKMS leaves on disk.
 for path in "$libexec" /usr/bin/hyperfluxctl "$rules/99-hyperflux-next.rules" \
     "$units/hyperflux-next-bridge.service" "$units/hyperflux-next-keeper.service" "$full_json" "$plugin" \

@@ -1,9 +1,9 @@
 # Install on Ubuntu or Debian
 
 This guide covers Ubuntu 26.10 (stonking), Debian 14 (forky) and
-distributions based on them. On Debian, Full includes the OpenRGB plugin,
-for Debian's own OpenRGB 1.0. On Ubuntu the plugin is optional and works
-with OpenRGB 1.1 from openrgb.org: see [the OpenRGB page](#the-openrgb-page).
+distributions based on them. On Debian, apt adds the OpenRGB plugin to Full,
+for Debian's own OpenRGB 1.0. Ubuntu's plugin works with OpenRGB 1.1 from
+openrgb.org: see [the OpenRGB page](#the-openrgb-page).
 
 Older releases aren't supported. Ubuntu 26.04 LTS and Debian 13 package
 OpenRazer versions that lack some of the supported keyboards, and Debian
@@ -142,9 +142,11 @@ install it. Then see [first run](first-run.md).
 The plugin shows the devices in OpenRGB and adds a HyperFlux Next V2 page
 with their batteries. Nothing else needs it.
 
-On Debian, Full brings the plugin and Debian's own `openrgb` loads it.
-Keep that `openrgb`. The plugin is built for OpenRGB 1.0, and the 1.1
-package from openrgb.org does not load it.
+On Debian, apt installs the plugin along with Full, and Debian's own
+`openrgb` with the plugin. Keep that `openrgb`. The plugin is built for
+OpenRGB 1.0, and the 1.1 package from openrgb.org does not load it. If you
+don't want either, `sudo apt remove hyperflux-next-v2-openrgb-plugin openrgb`
+leaves Full as it is.
 
 Ubuntu's own OpenRGB is too old for the plugin. Get OpenRGB 1.1 from
 [openrgb.org](https://openrgb.org/releases.html) instead. You need the

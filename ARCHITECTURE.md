@@ -62,7 +62,7 @@ There are four packages:
   as a DKMS tree, with OpenRazer's own udev rules.
 - `hyperflux-next-v2-full` (Full): the OpenRazer access and key-link rules,
   the OpenRazer modules in modules-load.d, and `full.json`. It depends on
-  the other two, and on Arch and Debian on the plugin package as well.
+  the other two, and on Arch on the plugin package as well.
 - `hyperflux-next-v2-openrgb-plugin`: the OpenRGB plugin and the nlohmann
   json notice. Depends on Core.
 
@@ -71,17 +71,17 @@ The plugin package is built for a different OpenRGB on each distribution:
 | Distribution | Built for | Relation to OpenRGB | Full |
 | --- | --- | --- | --- |
 | Arch | Arch's OpenRGB 1.1, Qt 6 | optional | depends on it |
-| Debian | Debian's OpenRGB 1.0, Qt 5 | depends on `openrgb (>= 1.0), (<< 1.1~)` | depends on it |
+| Debian | Debian's OpenRGB 1.0, Qt 5 | depends on `openrgb (>= 1.0), (<< 1.1~)` | recommends it |
 | Ubuntu | openrgb.org's 1.1 Trixie package, Qt 6 | depends on `openrgb (>= 1.1), (<< 1.2~)` | recommends it |
 | Fedora | openrgb.org's 1.1 Fedora 44 package (on 44 and 45), Qt 6 | requires `openrgb >= 1.1` and `< 1.2~` | recommends it |
 | openSUSE | not built | | |
 
 On Ubuntu and Debian, `debian/rules` asks apt which OpenRGB the release
-has and builds for it. That's a 1.0 with Qt 5 or a 1.1 with Qt 6, which
-Full then depends on, or openrgb.org's 1.1 where the release's own is
-older.
-Any other OpenRGB stops the build until `integrations/openrgb/PIN` has a
-tree for it. The weekly build on Debian unstable meets a new one first.
+has and builds for it. That's a 1.0 with Qt 5 or a 1.1 with Qt 6, or
+openrgb.org's 1.1 where the release's own is older. Ubuntu 27.04 has Debian's
+1.0 and gets the same build as Debian. Any other OpenRGB stops the build
+until `integrations/openrgb/PIN` has a tree for it. The weekly build on
+Debian unstable meets a new one first.
 
 The openrgb.org packages link the distribution's own Qt 6. That's why a
 plugin built against that Qt loads in them but not in their Flatpak (KDE
@@ -1651,10 +1651,13 @@ names need no epoch. Each package takes over the names listed in section 1.
 When the RPM Core package replaces `hyperflux-next-linux`, it keeps the
 bridge enabled, because that package's `%preun` disables it.
 
-The OpenRGB plugin has its own package. Full depends on it where the
-distribution's OpenRGB loads it, and recommends it instead where the plugin
-needs OpenRGB 1.1 from openrgb.org. Nothing pulls in OpenRGB itself. The
-SDKs ship as source only, and the simulator isn't packaged.
+The OpenRGB plugin has its own package. It names the OpenRGB series it was
+built for, and when the distribution or the user moves to another one, it has
+to go until there is a new build. Full mustn't go with it, and that's why
+Full only recommends the plugin. Arch's Full depends on it: pacman leaves
+optional packages to the user, and the plugin there names no OpenRGB version.
+On Debian the plugin brings Debian's OpenRGB along. The SDKs ship as source
+only, and the simulator isn't packaged.
 
 The RPM driver package registers with DKMS in `%posttrans`. OpenRazer's own
 package has the same DKMS name, and the same version when both are at one
