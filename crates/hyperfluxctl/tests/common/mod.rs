@@ -235,8 +235,9 @@ fn answer(request: &Request, state: &Mutex<State>, features: &mut Vec<String>) -
                 (0x02, 0x84) => vec![3, 1, 2, 3],
                 (0x02, 0x8c) => vec![0, asked[1], asked[2], 1, 1, asked[1]],
                 (0x02, 0x8f) => {
+                    // Slot and layer, then the keys from where it was asked.
                     let keys = (asked[2].max(1)..=12).take(9);
-                    let mut page = asked;
+                    let mut page = asked[..2].to_vec();
                     page.extend(keys.flat_map(|k| [k, 2, 2, 0, k + 3, 0, 0, 0]));
                     page
                 }

@@ -455,8 +455,8 @@ A tested or checked mouse can say which buttons it has (class `0x02`, id
 `0x84`), as a count and then their numbers. It also says what one of them
 does (`0x8c`, with slot, button and layer). A keyboard answers for one key
 (`0x8d`) or lists them (`0x8f`, with slot, layer and the first key wanted).
-A page of that list holds nine keys, eight bytes each: key, function, data
-length and five bytes of data. Changing them passes only on the two tested
+A page of that list starts with the slot and layer, then holds nine keys,
+eight bytes each: key, function, data length and five bytes of data. Changing them passes only on the two tested
 devices, a button (`0x0c`) on the 35K and a key (`0x0d`) on the
 DeathStalker. The arguments are slot, button or key, layer, function, data
 length and five bytes of data, in a data size of 10, or 80 as Synapse pads

@@ -18,8 +18,8 @@ use std::path::Path;
 use std::thread;
 use std::time::Duration;
 
-/// A page of 02/8f: the slot, layer and first key asked for, then eight
-/// bytes per key.
+/// A page of 02/8f: the slot and layer asked for, then eight bytes per key.
+/// Where the page was asked to start isn't sent back.
 const KEYS_PER_PAGE: usize = 9;
 /// An app that draws on a device holds its lease between frames too, and
 /// may never let go while it draws.
@@ -86,7 +86,7 @@ impl Asking<'_> {
                 let Some(page) = self.ask(0x8f, 80, &[0, layer, start])? else {
                     break;
                 };
-                let keys = page[3..3 + 8 * KEYS_PER_PAGE].chunks(8).map(|k| k[0]);
+                let keys = page[2..2 + 8 * KEYS_PER_PAGE].chunks(8).map(|k| k[0]);
                 let keys: Vec<u8> = keys.filter(|k| *k != 0).collect();
                 match keys.last() {
                     Some(&last) if keys.len() == KEYS_PER_PAGE && last >= start => {
