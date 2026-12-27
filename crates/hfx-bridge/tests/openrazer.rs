@@ -797,7 +797,12 @@ fn every_catalog_device() {
         // No device lists this one.
         let unlisted = (0x05, 0x01, 1);
         for (class, id, size) in listed.chain([unlisted]) {
-            let request = report::build(0xff, class, id, &[0; 80][..usize::from(size)]);
+            let mut args = [0; 80];
+            // An assignment needs a button or key.
+            if class == 0x02 && matches!(id, 0x0c | 0x0d) {
+                args[1] = 1;
+            }
+            let request = report::build(0xff, class, id, &args[..usize::from(size)]);
             let result = c.transact(&lease, &token, &request, timeout).unwrap();
             let sent = result.outcome != TransactOutcome::NotSent;
             let expected = (class, id, size) != unlisted;

@@ -23,6 +23,11 @@ fn write(class: u8, id: u8, size: u8, n: u8) -> Report {
     if (class, id) == (0x00, 0x04) {
         args = vec![3 * (n % 2), 0];
     }
+    if class == 0x02 && matches!(id, 0x0c | 0x0d) {
+        // Slot n, button or key n, and mouse button n as what it does.
+        args = vec![0; usize::from(size)];
+        args[..6].copy_from_slice(&[n, n, n % 2, 1, 1, n]);
+    }
     report::build(0x1f, class, id, &args)
 }
 
