@@ -3,7 +3,7 @@
 //! Command line parsing. Everything is checked before anything is probed or
 //! connected. A typo never costs a bridge round trip.
 
-use hfx_proto::messages::BenchQuery;
+use hfx_proto::messages::{BenchQuery, PairingStep};
 use std::path::PathBuf;
 
 pub const USAGE: &str = "\
@@ -21,6 +21,7 @@ Usage:
   hyperfluxctl report [--seconds N] [--output PATH]
   hyperfluxctl support-bundle [--preview] [--output PATH]
   hyperfluxctl probe receiver
+  hyperfluxctl pair look|stop|ID
 
 Every command takes --json and --socket PATH.
 ";
@@ -76,6 +77,10 @@ pub enum Command {
     },
     StallCheck(StallCheck),
     ProbeReceiver,
+    Pair {
+        step: PairingStep,
+        product_id: Option<u16>,
+    },
     Report {
         seconds: u32,
         output: Option<PathBuf>,
@@ -255,6 +260,19 @@ pub fn parse(args: &[String]) -> Result<Invocation, UsageError> {
             }
             _ => return error("probe takes receiver"),
         },
+        "pair" => {
+            let what = rest.first().map_or("", String::as_str);
+            let hex = what.len() == 4 && what.bytes().all(|b| b.is_ascii_hexdigit());
+            let pid = u16::from_str_radix(what, 16).ok().filter(|_| hex);
+            let (step, product_id) = match what {
+                "look" => (PairingStep::Look, None),
+                "stop" => (PairingStep::Stop, None),
+                _ if pid.is_some_and(hfx_proto::devices::pairable) => (PairingStep::Pair, pid),
+                _ => return error("pair takes look, stop or a known device's wireless id (00cd)"),
+            };
+            Options::parse(&rest[1..], &[], &[])?;
+            Command::Pair { step, product_id }
+        }
         "report" => {
             let options = Options::parse(rest, &[], &["--seconds", "--output"])?;
             Command::Report {
@@ -390,6 +408,13 @@ mod tests {
         assert_eq!(refused("status --explain"), "unexpected \"--explain\"");
         assert_eq!(command("probe receiver"), Command::ProbeReceiver);
         assert_eq!(refused("probe mouse"), "probe takes receiver");
+        let step = PairingStep::Pair;
+        let pair = Command::Pair {
+            step,
+            product_id: Some(0x00cd),
+        };
+        assert_eq!(command("pair 00CD"), pair);
+        assert!(refused("pair 1234").starts_with("pair takes"));
         assert_eq!(
             command("report --seconds 60"),
             Command::Report {

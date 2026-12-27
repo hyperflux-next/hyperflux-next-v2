@@ -23,7 +23,7 @@ _hyperfluxctl() {
     for word in "${words[@]:1:cword-1}"; do
         case $word in
             status | devices | battery | watch | doctor | bench | capture | stall-check | \
-                report | support-bundle | probe | help)
+                report | support-bundle | probe | pair | help)
                 command=$word
                 break
                 ;;
@@ -34,7 +34,7 @@ _hyperfluxctl() {
     case $command in
         '')
             COMPREPLY=($(compgen -W 'status devices battery watch doctor bench capture
-                stall-check report support-bundle probe help --json --socket --help --version' -- "$cur"))
+                stall-check report support-bundle probe pair help --json --socket --help --version' -- "$cur"))
             return
             ;;
         battery) options='--waybar' ;;
@@ -45,6 +45,7 @@ _hyperfluxctl() {
         report) options='--seconds --output' ;;
         support-bundle) options='--preview --output' ;;
         probe) options='receiver' ;;
+        pair) options='look stop' ;;
     esac
     COMPREPLY=($(compgen -W "$options --json --socket" -- "$cur"))
 }

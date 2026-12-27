@@ -6,8 +6,8 @@
 
 use crate::bridge::{BenchRun, Bridge, Origin, failure_code};
 use crate::leases::{Acquire, Holder};
-use crate::server::{Conn, Parked, Session};
-use crate::state;
+use crate::server::{Conn, PairingRun, Parked, Session};
+use crate::state::{self, LANES};
 use crate::transport::{Failure, Uncertain};
 use hfx_proto::devices::{self, CommandRefusal};
 use hfx_proto::errors::{ErrorCode, rpc_error_with};
@@ -18,8 +18,9 @@ use hfx_proto::ids::{
 use hfx_proto::messages::{
     AcquireLease, Bench, BenchOutcome, BenchQuery, BenchResult, BenchSample, Capture, CaptureKind,
     CaptureLane, CaptureResult, CaptureSource, Empty, Hello, Inventory, Lane, LeaseOutcome,
-    LeaseRenewed, LeaseResult, ProbeReceiver, ReceiverProbe, ReleaseLease, RenewLease, RouteList,
-    Snapshot, Transact, TransactOutcome, TransactResult, WaitParams, WaitResult, Welcome,
+    LeaseRenewed, LeaseResult, MAX_PAIRING_EVENTS, Pairing, PairingEnd, PairingResult, PairingStep,
+    ProbeReceiver, ReceiverProbe, ReleaseLease, RenewLease, RouteList, Snapshot, Transact,
+    TransactOutcome, TransactResult, WaitParams, WaitResult, Welcome,
 };
 use hfx_proto::negotiation::{FEATURE_BENCH_INTERVAL, negotiate};
 use hfx_proto::report::{self, Report};
@@ -154,6 +155,7 @@ impl Bridge {
             Call::Bench(params) => self.bench(conn, id, params),
             Call::Capture(params) => self.capture_request(conn, id, &params),
             Call::ProbeReceiver(params) => self.probe_receiver(conn, id, &params),
+            Call::Pairing(params) => self.pairing(conn, id, &params),
             Call::Hello(_) | Call::Unknown(_) => error(conn, &id, ErrorCode::FeatureUnavailable),
         }
     }
@@ -305,7 +307,9 @@ impl Bridge {
             .map(|c| c.id)
             .collect();
         for id in due {
-            self.answer_parked(id, true);
+            if !self.pairing_stop(id) {
+                self.answer_parked(id, true);
+            }
         }
     }
 
@@ -687,5 +691,200 @@ impl Bridge {
             conn.parked = None;
             reply(conn, &id, &result);
         }
+    }
+
+    // ------------------------------------------------------------ pairing
+
+    /// The connection whose look or pair runs on the receiver, and what it
+    /// pairs.
+    fn pairing_on(&self, rx: u64) -> Option<(u64, Option<u16>)> {
+        self.conns.values().find_map(|c| match &c.parked {
+            Some(Parked::Pairing(run)) if run.rx == rx => Some((c.id, run.pair)),
+            _ => None,
+        })
+    }
+
+    fn pairing_log(&self, rx: u64, what: &str) {
+        if let Some(r) = self.receivers.get(&rx) {
+            eprintln!("receiver {}: pairing: {what}", r.id);
+        }
+    }
+
+    fn pairing_send(&mut self, rx: u64, start: bool, pair: Option<u16>, origin: Origin) -> bool {
+        let request = devices::pairing_command(start, pair);
+        let wait = crate::wire::FIRST_GET_DELAY_US;
+        self.submit(rx, Lane::Pointer, request, 1_000, wait, origin)
+            .is_ok()
+    }
+
+    fn pairing(&mut self, conn: &mut Conn, id: RequestId, params: &Pairing) {
+        let mut receivers = self.receivers.iter();
+        let rx = receivers.find(|(_, r)| r.id == params.receiver_id.as_str());
+        let Some(rx) = rx.map(|(rx, _)| *rx).filter(|rx| self.usable(*rx)) else {
+            return error(conn, &id, ErrorCode::NothingSent);
+        };
+        let running = self.pairing_on(rx);
+        let pair = match (params.step, params.product_id) {
+            (PairingStep::Look, None) => None,
+            (PairingStep::Pair, Some(pid)) if devices::pairable(pid) => Some(pid),
+            (PairingStep::Stop, None) => {
+                // With nothing running, looking is stopped, as Synapse's
+                // cancel does.
+                let pair = running.and_then(|(_, pair)| pair);
+                let asker = Origin::PairingStop(Some((conn.id, id.clone())));
+                if !self.pairing_send(rx, false, pair, asker) {
+                    return error(conn, &id, ErrorCode::NothingSent);
+                }
+                conn.parked = Some(Parked::Job);
+                self.pairing_log(rx, "stop");
+                if let Some((running, _)) = running {
+                    self.pairing_end(running, PairingEnd::Stopped);
+                }
+                return;
+            }
+            _ => return error(conn, &id, ErrorCode::InvalidRequest),
+        };
+        // Both devices drop for a moment while the receiver looks or pairs.
+        // An app's lease keeps them, the bridge's own and OpenRazer's don't.
+        let holder = |lane| self.leases.on_device(rx, lane).map(|l| &l.holder);
+        let held = LANES.map(|l| matches!(holder(l), Some(Holder::Client { .. })));
+        if held.contains(&true) || running.is_some() {
+            return error(conn, &id, ErrorCode::Busy);
+        }
+        if !self.pairing_send(rx, true, pair, Origin::PairingStart(conn.id)) {
+            return error(conn, &id, ErrorCode::NothingSent);
+        }
+        for lane in LANES {
+            self.leases.end_device(rx, lane);
+            self.leases.take_internal(rx, lane, &Holder::Pairing);
+        }
+        let deadline = self.now + self.pairing_limit_ms;
+        let run = PairingRun {
+            id,
+            rx,
+            pair,
+            answer: None,
+            events: Vec::new(),
+            ended: None,
+            deadline,
+        };
+        conn.parked = Some(Parked::Pairing(Box::new(run)));
+        let who = conn.session.as_ref().map(|s| s.hello.client_name.as_str());
+        let what = pair.map_or("look".into(), |pid| format!("pair 1532:{pid:04x}"));
+        self.pairing_log(rx, &format!("{what}, for {}", who.unwrap_or("?")));
+    }
+
+    pub(crate) fn pairing_started(&mut self, conn_id: u64, result: Result<Report, Failure>) {
+        let answer = result.ok();
+        let parked = self.conns.get_mut(&conn_id).and_then(|c| c.parked.as_mut());
+        // Gone with its connection, which sent the stop.
+        let Some(Parked::Pairing(run)) = parked else {
+            return;
+        };
+        run.answer = Some(answer.map(ReportHex::from_bytes));
+        let (rx, pair, ended) = (run.rx, run.pair, run.ended);
+        let status = answer.map(|a| a[report::STATUS]);
+        let said = status.map_or("no answer".into(), |s| format!("status {s:02x}"));
+        self.pairing_log(rx, &said);
+        if status != Some(report::STATUS_SUCCESS) {
+            // An answer that never came may still have started it.
+            self.pairing_send(rx, false, pair, Origin::PairingStop(None));
+            self.pairing_end(conn_id, PairingEnd::Refused);
+        } else if let Some(end) = ended {
+            self.pairing_end(conn_id, end);
+        }
+    }
+
+    pub(crate) fn pairing_stopped(
+        &mut self,
+        rx: u64,
+        asker: Option<(u64, RequestId)>,
+        result: Result<Report, Failure>,
+    ) {
+        let answer = result.ok();
+        let status = answer.map(|a| a[report::STATUS]);
+        let said = status.map_or("no answer".into(), |s| format!("status {s:02x}"));
+        self.pairing_log(rx, &format!("stop: {said}"));
+        let Some((conn_id, id)) = asker else {
+            return;
+        };
+        if let Some(conn) = self.conns.get_mut(&conn_id) {
+            conn.parked = None;
+            let result = PairingResult {
+                end: PairingEnd::Stopped,
+                answer: answer.map(ReportHex::from_bytes),
+                events: Vec::new(),
+            };
+            reply(conn, &id, &result);
+        }
+    }
+
+    /// A report about looking (05 37) or pairing (05 36), then its state:
+    /// 1 started, 2 ended or paired, 3 timed out, 4 stopped.
+    pub(crate) fn pairing_report(&mut self, rx: u64, head: &[u8]) {
+        let [0x05, event @ (0x36 | 0x37), state, ..] = *head else {
+            return;
+        };
+        self.pairing_log(rx, &format!("report {}", hfx_proto::ids::lower_hex(head)));
+        let Some((conn_id, pair)) = self.pairing_on(rx) else {
+            return;
+        };
+        let parked = self.conns.get_mut(&conn_id).and_then(|c| c.parked.as_mut());
+        let Some(Parked::Pairing(run)) = parked else {
+            return;
+        };
+        if run.events.len() < MAX_PAIRING_EVENTS {
+            run.events
+                .push(HexBytes::new(head.to_vec()).expect("16 bytes at most"));
+        }
+        let end = match state {
+            2 => PairingEnd::Done,
+            3 => PairingEnd::TimedOut,
+            4 => PairingEnd::Stopped,
+            _ => return,
+        };
+        if (event == 0x36) != pair.is_some() {
+            return;
+        }
+        if run.answer.is_none() {
+            run.ended = Some(end);
+        } else {
+            self.pairing_end(conn_id, end);
+        }
+    }
+
+    /// Stops the look or pair parked on a connection, at the limit or when
+    /// the connection goes. False when none is.
+    pub(crate) fn pairing_stop(&mut self, conn_id: u64) -> bool {
+        let Some((rx, pair)) = self.conns.get(&conn_id).and_then(|c| match &c.parked {
+            Some(Parked::Pairing(run)) => Some((run.rx, run.pair)),
+            _ => None,
+        }) else {
+            return false;
+        };
+        self.pairing_send(rx, false, pair, Origin::PairingStop(None));
+        self.pairing_end(conn_id, PairingEnd::Stopped);
+        true
+    }
+
+    fn pairing_end(&mut self, conn_id: u64, end: PairingEnd) {
+        let Some(conn) = self.conns.get_mut(&conn_id) else {
+            return;
+        };
+        let Some(Parked::Pairing(run)) = conn.parked.take_if(|p| matches!(p, Parked::Pairing(_)))
+        else {
+            return;
+        };
+        let (rx, run) = (run.rx, *run);
+        let result = PairingResult {
+            end,
+            answer: run.answer.flatten(),
+            events: run.events,
+        };
+        reply(conn, &run.id, &result);
+        for lane in LANES {
+            self.release_internal(rx, lane, &Holder::Pairing);
+        }
+        self.pairing_log(rx, &format!("ended, {end:?}"));
     }
 }

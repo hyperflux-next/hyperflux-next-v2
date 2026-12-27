@@ -61,6 +61,8 @@ pub struct Config {
     pub sim_openrazer: bool,
     /// See [`bridge::Setup`]. A simulator adds its suspends here.
     pub pretend_suspend: Option<Arc<AtomicU64>>,
+    /// How long a look or pair may run (`devices::PAIRING_LIMIT_MS`).
+    pub pairing_limit_ms: u64,
     /// Where the learned waits are kept (`waits.rs`). None keeps nothing.
     pub state_dir: Option<PathBuf>,
 }
@@ -201,6 +203,7 @@ pub fn run(mut config: Config, stop: OwnedFd) -> Result<(), String> {
         openrazer: config.openrazer,
         read_only: config.read_only,
         pretend_suspend: config.pretend_suspend,
+        pairing_limit_ms: config.pairing_limit_ms,
         state_dir: config.state_dir,
         keeper: (keeper, config.keeper_uid),
     };

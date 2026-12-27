@@ -229,6 +229,13 @@ impl SimReceiver {
                     self.pending =
                         Some((Instant::now() + ANSWER_AFTER[0], self.slots(wire), false));
                 }
+                // Looking and pairing take their command. Tests send the
+                // receiver's reports about them.
+                if tx == 0x08 && wire[report::CLASS] == 0 && [0x41, 0x46].contains(&wire[7]) {
+                    let mut answer = *wire;
+                    answer[report::STATUS] = report::STATUS_SUCCESS;
+                    self.pending = Some((Instant::now() + ANSWER_AFTER[0], answer, false));
+                }
                 return Ok(());
             }
         };

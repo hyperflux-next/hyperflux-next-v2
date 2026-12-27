@@ -39,7 +39,7 @@ device table and the OpenRazer route constants. Then the device catalog,
   without hardware. A developer tool, not packaged.
 - `hyperfluxctl` (`crates/hyperfluxctl`) runs as the user. Its commands:
   status, devices, battery and watch; doctor, report and support-bundle;
-  bench, capture, stall-check and probe receiver.
+  bench, capture, stall-check, probe receiver and pair.
 - The patched OpenRazer drivers (`integrations/openrazer`) run in the
   kernel. They are OpenRazer 3.12.5's `razerkbd` and `razermouse`, changed
   to accept the bridge's virtual devices as well.
@@ -321,7 +321,7 @@ applies a profile only to the devices it lists at that moment.
 ### Diagnosis
 
 `hyperfluxctl` speaks the same protocol (snapshot, wait, bench, capture,
-probe-receiver), but Doctor also reads system state directly: sysfs, `/dev`
+probe-receiver, pairing), but Doctor also reads system state directly: sysfs, `/dev`
 permissions, `modinfo`, `systemctl` and `busctl`. `stall-check` reads the
 receiver's pointer input nodes and `journalctl -k`. Nothing is changed
 unless `doctor --fix` asks first.
@@ -946,7 +946,10 @@ on the mat reads not charging.
 Leases are per device. They end with release, expiry, disconnect, the end of
 the generation or a device change. The internal holders follow the burst
 rule: they acquire at the first report and release 25 ms after the last
-matched one, or straight away after any other result.
+matched one, or straight away after any other result. Pairing is the
+exception. It holds both of a receiver's devices while a look or pair runs,
+and takes them over from the other internal holders, though not from a
+client.
 
 ### Bench
 
@@ -1153,7 +1156,7 @@ under 1.5 MiB each. A CI size check runs on the release build
 `scripts/package.sh arch` packages them, they come to 844 KiB, 618 KiB and
 999 KiB.
 
-The project's own code should stay under 42,000 non-blank lines. That counts
+The project's own code should stay under 42,500 non-blank lines. That counts
 Rust, C++, Python, shell, make, CMake and completions, tests included.
 Patches, fixtures, vendored files and Markdown are excluded.
 `scripts/loc-check.sh` checks it in CI, per part, against the budgets below.
@@ -1191,12 +1194,12 @@ Line budgets per part:
 | Part | Budget |
 | --- | --- |
 | hfx-bridge | 17,500 |
-| hyperfluxctl | 9,500 |
+| hyperfluxctl | 9,650 |
 | OpenRGB plugin + C++ SDK | 6,000 |
-| hfx-proto | 5,000 |
+| hfx-proto | 5,100 |
 | Python SDK | 600 |
 | scripts and packaging | 2,500 |
-| total | 42,000 |
+| total | 42,500 |
 
 `scripts/loc-check.sh` counts the lines in CI. The run fails when a part
 goes over its budget, or the whole tree goes over the total. The total also
@@ -1541,9 +1544,10 @@ by lie past the 22 bytes the receiver declares for that report.
 
 The bridge reads the inventory by its structure rather than matching it
 against a stored copy, which would accept the tested unit and no other, and
-would put bytes in the tree that may identify it. Queries that
-keep their own transaction id, like 00:bf, take one fixed path
-(`devices::RECEIVER_PROBES`). Neither `transact` nor OpenRazer can use it.
+would put bytes in the tree that may identify it. Requests for the receiver
+itself keep their own transaction id and take one fixed path
+(`devices::to_receiver`): the probes, like 00:bf, and the pairing commands
+the bridge builds. Neither `transact` nor OpenRazer can use it.
 
 A new product id on a lane replaces that device alone, so re-pairing needs
 no replug. A status report from a lane without an identity gets a stand-in.

@@ -17,7 +17,8 @@ and looks at how the receiver's hidraw nodes, /dev/uhid, the device keeper
 and the OpenRazer drivers are set up.
 It changes nothing unless
 .B doctor \-\-fix
-asks first and gets a yes.
+asks first and gets a yes, or you run
+.BR pair .
 .PP
 It connects to the per-user socket
 .I /run/user/UID/hyperflux\-next\-bridge.sock
@@ -263,6 +264,22 @@ bytes, or
 and the first 22 bytes of the pairing inventory.
 The bridge asks 00:bf on 0x08 and 0x3f itself, to name the devices.
 .TP
+\fBpair\fR \fBlook\fR|\fBstop\fR|\fIid\fR
+Has the receiver look for devices to pair, pair the device with the
+wireless product id
+.I id
+(four hex digits, such as 00cd for the Basilisk V3 Pro 35K), or stop.
+Only tested and checked devices can be paired.
+It waits until the receiver says the step ended, 60 s at most, then prints
+how it ended, the receiver's answer and its reports about the step.
+Ctrl+C stops it.
+The devices on the receiver may drop for a moment and come back while it
+looks.
+The device to pair has to be on, near the receiver, with no cable and no
+other receiver.
+It won't start while an application controls the mouse or the keyboard.
+This hasn't been tried on a real receiver yet.
+.TP
 \fBreport\fR [\fB\-\-seconds\fR \fIn\fR] [\fB\-\-output\fR \fIpath\fR]
 Makes one complete device report in a single JSON file, to send with a
 request to support an untested device.
@@ -336,6 +353,9 @@ Doctor found something: a problem, a missing receiver, or only warnings.
 exits 0 even when Doctor would find something.
 .B stall\-check
 exits 2 when it found stalls, and 1 when there was too little movement.
+.B pair
+exits 2 when the step didn't finish: the receiver timed out or refused it,
+or something else stopped it.
 .TP
 .B 3
 .B stall\-check

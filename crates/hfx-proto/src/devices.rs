@@ -48,6 +48,42 @@ pub fn receiver_probe(i: usize) -> Option<Report> {
     Some(report::build(tx, class, command, args))
 }
 
+/// The longest a look or pair runs before the bridge stops it.
+pub const PAIRING_LIMIT_MS: u64 = 60_000;
+
+/// A pairing command as Synapse sends it to this receiver and OpenRazer to
+/// the HyperPolling dongle: look for devices (00:46), or pair one by its
+/// wireless id (00:41). 1 starts, 4 stops. OpenRazer sends them on 0x1f,
+/// the pointer's lane here, so they go on 0x08, where 00:bf is answered.
+#[must_use]
+pub fn pairing_command(start: bool, pair: Option<u16>) -> Report {
+    let step = if start { 0x01 } else { 0x04 };
+    match pair {
+        Some(pid) => {
+            let [high, low] = pid.to_be_bytes();
+            report::build(0x08, 0x00, 0x41, &[step, high, low])
+        }
+        None => report::build(0x08, 0x00, 0x46, &[step]),
+    }
+}
+
+/// Only tested and checked devices can be paired.
+#[must_use]
+pub fn pairable(product_id: u16) -> bool {
+    device(product_id).is_some_and(|d| d.tier != Tier::Listed)
+}
+
+/// Whether a request goes to the receiver itself, without a lane selector:
+/// one of the probes, or a pairing command for a device that can be paired.
+#[must_use]
+pub fn to_receiver(request: &Report) -> bool {
+    let probe = (0..RECEIVER_PROBES.len()).any(|i| receiver_probe(i) == Some(*request));
+    let pid = u16::from_be_bytes([request[report::ARGS + 1], request[report::ARGS + 2]]);
+    let pairs = [None, pairable(pid).then_some(pid)];
+    let pairing = |start| pairs.iter().any(|p| *request == pairing_command(start, *p));
+    probe || pairing(true) || pairing(false)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Mouse,
@@ -1275,6 +1311,27 @@ pub const RETIRED_DRIVERS: &[(&str, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn receiver_commands() {
+        assert!((0..4).filter_map(receiver_probe).all(|r| to_receiver(&r)));
+        assert!(to_receiver(&pairing_command(true, None)));
+        assert!(to_receiver(&pairing_command(false, Some(0x0296))));
+        // Not a device the list lacks, an unpair, or a lane's id.
+        let listed = DEVICES.iter().find(|d| d.tier == Tier::Listed).unwrap();
+        assert!(!to_receiver(&pairing_command(
+            true,
+            Some(listed.product_id)
+        )));
+        assert!(!to_receiver(&pairing_command(true, Some(0x1234))));
+        assert!(!to_receiver(&report::build(
+            0x08,
+            0x00,
+            0x42,
+            &[0x00, 0xcd]
+        )));
+        assert!(!to_receiver(&report::build(0x1f, 0x00, 0x46, &[0x01])));
+    }
 
     #[test]
     fn table_is_consistent() {

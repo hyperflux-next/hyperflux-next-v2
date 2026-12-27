@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # fish completion for hyperfluxctl
 
-set -l commands status devices battery watch doctor bench capture stall-check report support-bundle probe help
+set -l commands status devices battery watch doctor bench capture stall-check report support-bundle probe pair help
 set -l none "not __fish_seen_subcommand_from $commands"
 
 complete -c hyperfluxctl -f
@@ -16,6 +16,7 @@ complete -c hyperfluxctl -n $none -a stall-check -d 'Look for cursor stalls whil
 complete -c hyperfluxctl -n $none -a report -d 'Make a full device report file'
 complete -c hyperfluxctl -n $none -a support-bundle -d 'Write a file for a bug report'
 complete -c hyperfluxctl -n $none -a probe -d 'Ask the receiver about its paired devices (diagnostic)'
+complete -c hyperfluxctl -n $none -a pair -d 'Look for devices or pair one'
 complete -c hyperfluxctl -n $none -a help -d 'Show usage'
 complete -c hyperfluxctl -n $none -l help -d 'Show usage'
 complete -c hyperfluxctl -n $none -l version -d 'Show the version'
@@ -41,3 +42,4 @@ complete -c hyperfluxctl -n '__fish_seen_subcommand_from stall-check' -l ab -d '
 complete -c hyperfluxctl -n '__fish_seen_subcommand_from capture report support-bundle' -l output -r -F -d 'Output file'
 complete -c hyperfluxctl -n '__fish_seen_subcommand_from support-bundle' -l preview -d 'Show what would be written'
 complete -c hyperfluxctl -n '__fish_seen_subcommand_from probe' -a receiver -d 'The receiver itself'
+complete -c hyperfluxctl -n '__fish_seen_subcommand_from pair' -a 'look stop' -d 'Step'

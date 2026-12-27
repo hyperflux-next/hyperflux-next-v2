@@ -176,8 +176,8 @@ pub fn restore(response: &Report, transaction_id: u8) -> Report {
 
 /// The bridge's side of an exchange: route the request to its lane,
 /// accept nothing but a matching reply, and give the caller back its own
-/// transaction id. With `unrouted`, one of `devices::RECEIVER_PROBES`
-/// (and nothing else) goes out as it is.
+/// transaction id. With `unrouted`, a request for the receiver itself
+/// (`devices::to_receiver`, and nothing else) goes out as it is.
 pub fn exchange(
     control: &mut dyn Control,
     lane: Lane,
@@ -185,11 +185,7 @@ pub fn exchange(
     timing: Timing,
     unrouted: bool,
 ) -> Exchanged {
-    let probes = 0..devices::RECEIVER_PROBES.len();
-    let probe = unrouted
-        && probes
-            .into_iter()
-            .any(|i| devices::receiver_probe(i) == Some(*request));
+    let probe = unrouted && devices::to_receiver(request);
     let routed = if probe {
         *request
     } else {

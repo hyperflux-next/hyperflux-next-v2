@@ -5,8 +5,8 @@
 //! each method does lives in `methods.rs`.
 
 use hfx_proto::framing::{FrameReader, encode_frame};
-use hfx_proto::ids::RequestId;
-use hfx_proto::messages::{Hello, Transact, TransactResult, Welcome};
+use hfx_proto::ids::{HexBytes, ReportHex, RequestId};
+use hfx_proto::messages::{Hello, PairingEnd, Transact, TransactResult, Welcome};
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
@@ -38,6 +38,21 @@ pub enum Parked {
     },
     /// A transact or bench waiting for the receiver.
     Job,
+    /// A look or pair, until the receiver says it ended or the deadline.
+    Pairing(Box<PairingRun>),
+}
+
+pub struct PairingRun {
+    pub id: RequestId,
+    pub rx: u64,
+    /// The device being paired, or None while looking.
+    pub pair: Option<u16>,
+    /// The command's answer, once its exchange is over.
+    pub answer: Option<Option<ReportHex>>,
+    pub events: Vec<HexBytes>,
+    /// How the receiver said it ended, before the answer was in.
+    pub ended: Option<PairingEnd>,
+    pub deadline: u64,
 }
 
 impl Parked {
@@ -45,6 +60,7 @@ impl Parked {
     pub fn deadline(&self) -> Option<u64> {
         match self {
             Self::Wait { deadline, .. } | Self::Capture { deadline, .. } => Some(*deadline),
+            Self::Pairing(run) => Some(run.deadline),
             Self::Job => None,
         }
     }

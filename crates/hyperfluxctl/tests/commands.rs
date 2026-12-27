@@ -567,6 +567,19 @@ fn probe_receiver_answers() {
 }
 
 #[test]
+fn pairs() {
+    let setup = Setup::new(Script::default());
+    let result = setup.run(&["pair", "00cd"]);
+    let receiver = "receiver-6b1f0e9c2a7d4e83b5c1f2a0";
+    let expected = format!(
+        "{receiver}: waiting for the receiver, 60 s at most. Ctrl+C stops.\n\
+         {receiver}: paired (status 02)\n  05 36 01\n  05 36 02\n"
+    );
+    assert_eq!((result.ok(), result.out), (0, expected));
+    assert!(setup.bridge.log()[0].ends_with(" [pairing]"));
+}
+
+#[test]
 fn report_file() {
     let setup = Setup::with(inventory_unread(), true);
     let output = setup.tree.path("/report.json");

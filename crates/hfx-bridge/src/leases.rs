@@ -14,9 +14,14 @@ pub const MAX_LEASES: usize = 64;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Holder {
-    Client { conn: u64, name: ClientName },
+    Client {
+        conn: u64,
+        name: ClientName,
+    },
     OpenRazer,
     HyperFlux,
+    /// Both devices, while the receiver looks for devices or pairs one.
+    Pairing,
 }
 
 impl Holder {
@@ -26,6 +31,7 @@ impl Holder {
             Self::Client { name, .. } => name.clone(),
             Self::OpenRazer => ClientName::new("OpenRazer").expect("short"),
             Self::HyperFlux => ClientName::new("HyperFlux").expect("short"),
+            Self::Pairing => ClientName::new("Pairing").expect("short"),
         }
     }
 }

@@ -250,6 +250,7 @@ impl Harness {
             openrazer,
             sim_openrazer: false,
             pretend_suspend: Some(Arc::clone(&self.pretend)),
+            pairing_limit_ms: 1500,
             state_dir: self.state_dir.clone(),
         };
         self.bridge = Some(Running::start("bridge", move |stop| {

@@ -23,6 +23,7 @@ pub const MAX_DEVICES_PER_RECEIVER: usize = 2;
 pub const MAX_ROUTES: usize = 32;
 pub const MAX_BENCH_SAMPLES: usize = 100;
 pub const MAX_CAPTURE_EVENTS: usize = 256;
+pub const MAX_PAIRING_EVENTS: usize = 16;
 /// The size of the Razer feature reports a route carries.
 pub const ROUTE_REPORT_BYTES: u16 = 90;
 
@@ -526,6 +527,48 @@ pub struct ReceiverProbe {
     pub inventory: HexBytes,
     /// The matching answer to each of `devices::RECEIVER_PROBES`, in order.
     pub answers: Vec<Option<ReportHex>>,
+}
+
+// ---------------------------------------------------------------- pairing
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PairingStep {
+    Look,
+    Pair,
+    Stop,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pairing {
+    pub receiver_id: ReceiverId,
+    pub step: PairingStep,
+    /// The wireless product id, for `pair` alone.
+    #[serde(default)]
+    pub product_id: Option<u16>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PairingEnd {
+    /// Looking ended, or the device paired.
+    Done,
+    /// The receiver gave up waiting for the device.
+    TimedOut,
+    Stopped,
+    /// The receiver didn't take the command.
+    Refused,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PairingResult {
+    pub end: PairingEnd,
+    #[serde(default)]
+    pub answer: Option<ReportHex>,
+    /// The receiver's reports about the step, as they came.
+    pub events: Vec<HexBytes>,
 }
 
 // ---------------------------------------------------------------- capture

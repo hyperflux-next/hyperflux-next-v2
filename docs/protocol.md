@@ -124,6 +124,7 @@ method name gets HFX-102 and the connection stays open.
 | `bench` | `bench` | `BenchResult` |
 | `capture` | `capture` | `CaptureResult` |
 | `probe-receiver` | `probe-receiver` | `ReceiverProbe` |
+| `pairing` | `pairing` | `PairingResult` |
 
 Calling a method whose feature wasn't enabled in `hello` gets HFX-102.
 
@@ -164,7 +165,7 @@ the same `Welcome` again. A different one gets HFX-103.
 | `features` | array of `Feature` | enabled features: requested ones the bridge serves, sorted ascending |
 
 Served features: `bench`, `bench-interval`, `capture`, `native-routes`,
-`probe-receiver`, `wait`. Unknown optional features are ignored.
+`pairing`, `probe-receiver`, `wait`. Unknown optional features are ignored.
 
 ### snapshot
 
@@ -609,8 +610,9 @@ to name the devices (`inventory` `"slots"` in the snapshot).
 Params: `receiver_id` (`ReceiverId`). By transaction id, class:command and
 data size, the queries are `08 00:bf 49`, `88 00:bf 49`, `3f 00:bf 31` and
 `1f 00:c5 3`, all with zero arguments. They go out as they are, without
-the lane selector. No other request can do that. Each waits 8 ms before
-its first read and is matched like any exchange. Result `ReceiverProbe`:
+the lane selector, and only they and the pairing commands below can. Each
+waits 8 ms before its first read and is matched like any exchange. Result
+`ReceiverProbe`:
 
 | Field | Type | |
 | --- | --- | --- |
@@ -618,6 +620,50 @@ its first read and is matched like any exchange. Result `ReceiverProbe`:
 | `answers` | array of `ReportHex`, nullable | the matching answer to each query, in the order above; null when none matched or it wasn't sent |
 
 An unknown or read-only receiver gets HFX-109.
+
+### pairing
+
+Needs the `pairing` feature. The receiver looks for devices to pair, pairs
+one, or stops doing either. The bridge builds the commands, so a client
+never sends their bytes. They are the ones Synapse sends to this receiver
+and OpenRazer to Razer's HyperPolling dongle. `08 00:46 1` looks and
+`08 00:41 3` pairs. The first argument is 1 to start or 4 to stop, and a
+pair adds the device's wireless product id, high byte first. Like the
+probes above, they go to the receiver itself. This hasn't been tried on a
+real receiver yet.
+
+Params:
+
+| Field | Type | |
+| --- | --- | --- |
+| `receiver_id` | `ReceiverId` | |
+| `step` | string | `look`, `pair` or `stop` |
+| `product_id` | number, nullable | for `pair` alone: a tested or checked device's wireless id, such as `205` (00CD) |
+
+`look` and `pair` answer once the receiver says the step has ended. It
+says so in passive reports with id 0x05, where 0x37 is about looking and
+0x36 about pairing. The byte after it is the state: 1 started, 2 ended or
+paired, 3 timed out, 4 stopped. The bridge stops the step itself after 60 s, and
+when the connection closes. Both devices drop for a moment while the
+receiver looks, so the bridge holds both leases (holder `Pairing`) until
+the step ends. A step won't start while a client holds either lease or
+another step runs on the receiver (HFX-106).
+
+`stop` stops the step that runs on the receiver, or looking if none does,
+and answers once the receiver has. The call waiting for that step gets
+`stopped`.
+
+Result `PairingResult`:
+
+| Field | Type | |
+| --- | --- | --- |
+| `end` | string | `done`, `timed-out`, `stopped` or `refused` |
+| `answer` | `ReportHex`, nullable | the receiver's answer to the command; null when none matched |
+| `events` | array of `HexBytes` | the 0x36 and 0x37 reports while the step ran, at most 16, each its first 16 bytes |
+
+`refused` means the answer's status wasn't 0x02, or no answer matched. The
+bridge sends the stop then anyway. An unknown or read-only receiver gets
+HFX-109, and a missing or unknown `product_id` HFX-103.
 
 ## Error codes
 
@@ -633,7 +679,7 @@ under `hello`.
 | HFX-103 | The application sent a request HyperFlux Next V2 can't accept. | method before hello, second different hello, inverted version range, reused request id, report or command refused |
 | HFX-104 | Another connection is already using this client id. | hello |
 | HFX-105 | The application doesn't hold control of this device. | lease problems |
-| HFX-106 | HyperFlux Next V2 is busy and didn't start this operation. | lease limit |
+| HFX-106 | HyperFlux Next V2 is busy and didn't start this operation. | lease limit, pairing while it can't start |
 | HFX-107 | The receiver reconnected, so this device handle is out of date. | token from an ended generation |
 | HFX-108 | HyperFlux Next V2 can't control this device that way. | unknown or unqualified token, unsupported bench query |
 | HFX-109 | The receiver couldn't take the request, so nothing was sent. | route unavailable, receiver not writable or gone |

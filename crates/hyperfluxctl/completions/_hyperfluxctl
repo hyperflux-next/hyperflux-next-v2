@@ -14,6 +14,7 @@ commands=(
   'report:make a full device report file'
   'support-bundle:write a file for a bug report'
   'probe:ask the receiver about its paired devices (diagnostic)'
+  'pair:look for devices or pair one'
   'help:show usage'
 )
 common=('--json[print JSON]' '--socket[bridge socket]:socket:_files')
@@ -49,6 +50,7 @@ case $state in
       report) _arguments $common '--seconds[how long to capture]:seconds:' '--output[file]:file:_files' ;;
       support-bundle) _arguments $common '--preview[show what would be written]' '--output[file]:file:_files' ;;
       probe) _arguments $common '1:what:(receiver)' ;;
+      pair) _arguments $common '1:step or wireless id:(look stop)' ;;
       *) _arguments $common ;;
     esac
     ;;

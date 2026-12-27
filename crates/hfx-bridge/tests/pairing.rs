@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: GPL-2.0-only
+
+//! Looking for devices and pairing, on the simulated receiver. It takes
+//! the commands, and the tests send its reports about them.
+
+mod common;
+
+use common::{Harness, token, wait_for};
+use hfx_bridge::sim::Sim;
+use hfx_proto::client::{Client, ClientError};
+use hfx_proto::devices::pairing_command;
+use hfx_proto::framing::{read_frame, write_frame};
+use hfx_proto::ids::LeaseDurationMs;
+use hfx_proto::messages::{Lane, LeaseOutcome, Pairing, PairingEnd, PairingResult, PairingStep};
+use hfx_proto::report::{self, Report};
+use hfx_proto::rpc::Call;
+use serde_json::json;
+use std::os::unix::net::UnixStream;
+use std::thread;
+use std::time::Duration;
+
+/// A client for both, once both devices are up.
+fn client(h: &Harness) -> Client {
+    let mut c = h.client(&["pairing", "native-routes"]);
+    token(&mut c, Lane::Pointer);
+    token(&mut c, Lane::Keyboard);
+    c
+}
+
+fn ask(c: &mut Client, step: PairingStep, pid: Option<u16>) -> Result<PairingResult, ClientError> {
+    let receiver_id = c.snapshot().unwrap().receivers[0].receiver_id.clone();
+    let params = Pairing {
+        receiver_id,
+        step,
+        product_id: pid,
+    };
+    c.call(Call::Pairing(params), Duration::from_secs(5))
+}
+
+/// What went to the receiver itself, the bridge's 00:bf reads left out.
+fn commands(sim: &Sim) -> Vec<Report> {
+    let mut sent = sim.unrouted(0);
+    sent.retain(|r| r[report::COMMAND] != 0xbf);
+    sent
+}
+
+/// Sends the receiver's report once the command is in.
+fn answer_later(sim: &Sim, command: Report, said: &'static [u8]) -> thread::JoinHandle<()> {
+    let sim = sim.clone();
+    thread::spawn(move || {
+        wait_for(5, || commands(&sim).contains(&command));
+        sim.report(0, &[0x05, 0x37, 0x01]);
+        sim.report(0, said);
+    })
+}
+
+#[test]
+fn look_and_pair() {
+    let h = Harness::start();
+    let mut c = client(&h);
+    let look = pairing_command(true, None);
+    let sent = answer_later(&h.sim, look, &[0x05, 0x37, 0x02, 0x01, 0x00, 0xcd]);
+    let result = ask(&mut c, PairingStep::Look, None).unwrap();
+    sent.join().unwrap();
+    assert_eq!(result.end, PairingEnd::Done);
+    assert_eq!(result.answer.unwrap().bytes()[0], report::STATUS_SUCCESS);
+    let events: Vec<_> = result
+        .events
+        .iter()
+        .map(|e| e.as_slice().to_vec())
+        .collect();
+    assert_eq!(events, [vec![5, 0x37, 1], vec![5, 0x37, 2, 1, 0, 0xcd]]);
+    // Both devices are free again.
+    let keyboard = token(&mut c, Lane::Keyboard);
+    let lease = common::lease(&mut c, &keyboard);
+    c.release_lease(&lease).unwrap();
+
+    let pair = pairing_command(true, Some(0x00cd));
+    let sent = answer_later(&h.sim, pair, &[0x05, 0x36, 0x03]);
+    let result = ask(&mut c, PairingStep::Pair, Some(0x00cd)).unwrap();
+    sent.join().unwrap();
+    assert_eq!(result.end, PairingEnd::TimedOut);
+    // The looking report doesn't end a pair.
+    assert_eq!(result.events.len(), 2);
+}
+
+#[test]
+fn stops() {
+    let h = Harness::start();
+    let mut c = client(&h);
+    // Another client's stop ends the call.
+    let mut other = h.client(&["pairing"]);
+    let sim = h.sim.clone();
+    let stopper = thread::spawn(move || {
+        wait_for(5, || commands(&sim).len() == 1);
+        ask(&mut other, PairingStep::Stop, None).unwrap()
+    });
+    let result = ask(&mut c, PairingStep::Pair, Some(0x0296)).unwrap();
+    assert_eq!(result.end, PairingEnd::Stopped);
+    assert_eq!(stopper.join().unwrap().end, PairingEnd::Stopped);
+    let pid = Some(0x0296);
+    let wanted = [pairing_command(true, pid), pairing_command(false, pid)];
+    assert_eq!(commands(&h.sim), wanted);
+
+    // So does the bridge's limit, and a client that goes.
+    let result = ask(&mut c, PairingStep::Look, None).unwrap();
+    assert_eq!(result.end, PairingEnd::Stopped);
+    let receiver_id = c.snapshot().unwrap().receivers[0].receiver_id.clone();
+    let mut gone = UnixStream::connect(&h.socket).unwrap();
+    let features = json!({"required_features": ["pairing"], "optional_features": []});
+    let mut hello = json!({"client_id": "gone", "client_name": "Gone"});
+    hello["min_version"] = json!(1);
+    hello["max_version"] = json!(1);
+    hello
+        .as_object_mut()
+        .unwrap()
+        .extend(features.as_object().unwrap().clone());
+    let params = json!({"receiver_id": receiver_id, "step": "look", "product_id": null});
+    for (id, method, params) in [("1", "hello", hello), ("2", "pairing", params)] {
+        let request = json!({"id": id, "method": method, "params": params});
+        write_frame(&mut gone, request.to_string().as_bytes()).unwrap();
+    }
+    read_frame(&mut gone).unwrap();
+    wait_for(5, || commands(&h.sim).len() == 5);
+    drop(gone);
+    wait_for(5, || commands(&h.sim).len() == 6);
+    let (look, stop) = (pairing_command(true, None), pairing_command(false, None));
+    assert_eq!(commands(&h.sim)[2..], [look, stop, look, stop]);
+}
+
+#[test]
+fn refused() {
+    let h = Harness::start();
+    let mut c = client(&h);
+    // Not while an app holds a device.
+    let keyboard = token(&mut c, Lane::Keyboard);
+    let lease = common::lease(&mut c, &keyboard);
+    let error = ask(&mut c, PairingStep::Look, None).unwrap_err();
+    assert_eq!(error.code(), Some("HFX-106"));
+    c.release_lease(&lease).unwrap();
+    // Not a device the list lacks, and not without one.
+    for pid in [Some(0x1234), None] {
+        let error = ask(&mut c, PairingStep::Pair, pid).unwrap_err();
+        assert_eq!(error.code(), Some("HFX-103"));
+    }
+    assert!(commands(&h.sim).is_empty());
+    // An app can't take a device while it runs.
+    let mut other = h.client(&["pairing", "native-routes"]);
+    let token = token(&mut other, Lane::Pointer);
+    let sim = h.sim.clone();
+    let looking = thread::spawn(move || ask(&mut c, PairingStep::Look, None).unwrap());
+    wait_for(5, || commands(&sim).len() == 1);
+    let busy = other.acquire_lease(&token, LeaseDurationMs::new(30_000).unwrap());
+    let busy = busy.unwrap();
+    assert_eq!(busy.outcome, LeaseOutcome::Busy);
+    assert_eq!(busy.holder.unwrap().as_str(), "Pairing");
+    assert_eq!(looking.join().unwrap().end, PairingEnd::Stopped);
+}

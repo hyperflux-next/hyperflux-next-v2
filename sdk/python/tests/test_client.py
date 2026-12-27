@@ -20,7 +20,7 @@ from hyperflux_sdk import client as wire  # noqa: E402
 
 FIXTURES = HERE.parents[2] / "crates/hfx-proto/tests/fixtures"
 # Leases, transact, bench and capture are for clients that control devices. This one reads.
-NOT_SPOKEN = ("acquire-lease-", "renew-lease-", "release-lease-", "transact-", "bench-", "capture-", "probe-")
+NOT_SPOKEN = ("acquire-lease-", "renew-lease-", "release-lease-", "transact-", "bench-", "capture-", "probe-", "pairing-")
 checked = set()
 
 

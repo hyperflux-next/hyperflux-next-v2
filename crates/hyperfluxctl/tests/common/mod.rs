@@ -226,6 +226,7 @@ fn answer(request: &Request, state: &Mutex<State>, features: &mut Vec<String>) -
             )
         }
         Call::ProbeReceiver(_) => fixture("probe-receiver-reply.json"),
+        Call::Pairing(_) => fixture("pairing-reply.json"),
         Call::Transact(p) => {
             // A mouse with three buttons and a keyboard with twelve keys,
             // each doing what it does out of the box.
