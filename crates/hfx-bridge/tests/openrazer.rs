@@ -794,11 +794,14 @@ fn every_catalog_device() {
         let lease = common::lease(&mut c, &token);
         let sizes = |m: &'static Command| m.sizes.iter().map(|n| (m.class, m.id, *n));
         let listed = entry.commands.iter().flat_map(sizes);
-        for (class, id, size) in listed.chain([(0x05, 0x01, 1)]) {
+        // No device lists this one.
+        let unlisted = (0x05, 0x01, 1);
+        for (class, id, size) in listed.chain([unlisted]) {
             let request = report::build(0xff, class, id, &[0; 80][..usize::from(size)]);
             let result = c.transact(&lease, &token, &request, timeout).unwrap();
             let sent = result.outcome != TransactOutcome::NotSent;
-            assert_eq!(sent, class != 0x05, "{pid:04x} {class:02x}/{id:02x}");
+            let expected = (class, id, size) != unlisted;
+            assert_eq!(sent, expected, "{pid:04x} {class:02x}/{id:02x}");
         }
         c.release_lease(&lease).unwrap();
     }
