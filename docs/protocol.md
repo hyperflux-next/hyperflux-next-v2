@@ -629,8 +629,9 @@ never sends their bytes. They are the ones Synapse sends to this receiver
 and OpenRazer to Razer's HyperPolling dongle. `08 00:46 1` looks and
 `08 00:41 3` pairs. The first argument is 1 to start or 4 to stop, and a
 pair adds the device's wireless product id, high byte first. Like the
-probes above, they go to the receiver itself. This hasn't been tried on a
-real receiver yet.
+probes above, they go to the receiver itself. On the HyperFlux V2, looking
+took 10 s and found the Basilisk V3 Pro 35K, and pairing it again took
+4 s. Pairing the keyboard hasn't been tried.
 
 Params:
 
