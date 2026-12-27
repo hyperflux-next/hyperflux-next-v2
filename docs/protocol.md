@@ -451,6 +451,12 @@ own profiles pass too, but nothing that changes them.
 Setting the device mode (class `0x00`, id `0x04`) accepts mode `0x00` or
 `0x03` with a zero second byte, and nothing else.
 
+The two tested devices also take what a button (class `0x02`, id `0x0c`,
+the 35K) or a key (id `0x0d`, the DeathStalker) does. The arguments are
+slot, button or key, layer, function, data length and five bytes of data.
+The slot must be 0 to 5, the layer 0 or 1 (Hypershift), and the bytes past
+the data length zero.
+
 #### Lighting bursts
 
 Acquiring and releasing a lease around every report costs two extra round

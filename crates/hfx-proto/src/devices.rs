@@ -663,11 +663,14 @@ pub const DEVICES: &[Device] = &[
             cmd(0x00, 0x84, &[2]),
             cmd(0x00, 0x85, &[1]),
             cmd(0x00, 0x86, &[2]),
+            cmd(0x02, 0x0c, &[10]),
             cmd(0x02, 0x14, &[2]),
             cmd(0x02, 0x16, &[2]),
             cmd(0x02, 0x17, &[2]),
             cmd(0x02, 0x22, &[2]),
             cmd(0x02, 0x23, &[2]),
+            cmd(0x02, 0x84, &[80]),
+            cmd(0x02, 0x8c, &[10]),
             cmd(0x02, 0x94, &[2]),
             cmd(0x02, 0x96, &[2]),
             cmd(0x02, 0x97, &[2]),
@@ -919,6 +922,9 @@ pub const DEVICES: &[Device] = &[
             cmd(0x00, 0x82, &[22]),
             cmd(0x00, 0x84, &[2]),
             cmd(0x00, 0x86, &[2]),
+            cmd(0x02, 0x0d, &[10]),
+            cmd(0x02, 0x8d, &[10]),
+            cmd(0x02, 0x8f, &[80]),
             cmd(0x03, 0x00, &[3]),
             cmd(0x03, 0x02, &[3]),
             cmd(0x03, 0x80, &[3]),
@@ -1134,12 +1140,15 @@ pub enum CommandRefusal {
     NotListed,
     /// Device mode other than 0x00 (normal) or 0x03 (driver).
     DeviceMode,
+    /// A button or key assignment outside the slots and layers there are.
+    Assignment,
 }
 
 /// The command check a report goes through before it can reach the
 /// receiver, whichever client sent it. It keeps the command surface to what
 /// OpenRazer and OpenRGB actually send. Argument values are left to the
-/// device firmware, except the device mode, which must stay 0 or 3.
+/// device firmware, except the device mode, which must stay 0 or 3, and
+/// where a button or key assignment goes.
 ///
 /// # Errors
 /// Returns why the report was refused.
@@ -1168,6 +1177,18 @@ pub fn check_command(device: &Device, report: &Report) -> Result<(), CommandRefu
         let mode = report[report::ARGS];
         if !(mode == 0x00 || mode == 0x03) || report[report::ARGS + 1] != 0 {
             return Err(CommandRefusal::DeviceMode);
+        }
+    }
+    if class == 0x02 && matches!(id, 0x0c | 0x0d) {
+        // Slot, button or key, layer, function, data length, then the data.
+        // Slot 0 is what the device does now, 1 to 5 are its own profiles.
+        let args = &report[report::ARGS..args_end];
+        if let [slot, control, layer, _, len, data @ ..] = args {
+            let used = usize::from(*len);
+            let fits = used <= data.len() && data[used..].iter().all(|b| *b == 0);
+            if *slot > 5 || *control == 0 || *layer > 1 || !fits {
+                return Err(CommandRefusal::Assignment);
+            }
         }
     }
     Ok(())
@@ -1305,6 +1326,29 @@ mod tests {
             assert_eq!(check_command(other, &two_heights), refused, "{pid:04x}");
             assert_eq!(check_command(other, &charge_limit), refused, "{pid:04x}");
         }
+    }
+
+    #[test]
+    fn button_and_key_assignments() {
+        let (mouse, keyboard) = (device(0x00cd).unwrap(), device(0x0296).unwrap());
+        // The left tilt of the wheel types A, in slot 0
+        let tilt = [0, 0x34, 0, 2, 2, 0, 4, 0, 0, 0];
+        let button = |args: &[u8]| check_command(mouse, &report::build(0x1f, 0x02, 0x0c, args));
+        let key = |args: &[u8]| check_command(keyboard, &report::build(0x1f, 0x02, 0x0d, args));
+        assert_eq!(button(&tilt), Ok(()));
+        assert_eq!(key(&tilt), Ok(()));
+        for (at, value) in [(0, 6), (1, 0), (2, 2), (4, 6), (9, 1)] {
+            let mut wrong = tilt;
+            wrong[at] = value;
+            assert_eq!(button(&wrong), Err(CommandRefusal::Assignment), "{at}");
+            assert_eq!(key(&wrong), Err(CommandRefusal::Assignment), "{at}");
+        }
+        // Each device takes only its own kind
+        let refused = Err(CommandRefusal::NotListed);
+        let swapped = report::build(0x1f, 0x02, 0x0d, &tilt);
+        assert_eq!(check_command(mouse, &swapped), refused);
+        let swapped = report::build(0x1f, 0x02, 0x0c, &tilt);
+        assert_eq!(check_command(keyboard, &swapped), refused);
     }
 
     #[test]
