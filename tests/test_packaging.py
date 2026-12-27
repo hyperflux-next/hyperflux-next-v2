@@ -263,6 +263,39 @@ def test_site_page():
     assert (ROOT / "packaging/site/fonts/OFL.txt").is_file()
     assert "github.io" not in page.replace(site, "")
 
+
+def test_site_openrgb():
+    # The front page and the README say by hand which OpenRGB the plugin is
+    # for and where Full leaves it out. Both follow the list in
+    # limitations.md.
+    openrgb = pin("integrations/openrgb/PIN")
+    qt6, qt5 = openrgb["OPENRGB_QT6_VERSION"], openrgb["OPENRGB_QT5_VERSION"]
+    found = re.findall(r"(?m)^- (Arch|Debian|Ubuntu|Fedora|openSUSE): (.*(?:\n  .*)*)",
+                       read("docs/user/limitations.md"))
+    listed = {name: " ".join(text.split()) for name, text in found}
+    assert list(listed) == ["Arch", "Debian", "Ubuntu", "Fedora", "openSUSE"]
+    assert f"own OpenRGB {qt6}" in listed["Arch"] and f"own OpenRGB {qt5}" in listed["Debian"]
+    separate = [n for n, text in listed.items() if "separate `hyperflux-next-v2-openrgb-plugin`" in text]
+    none = [n for n, text in listed.items() if text == "none."]
+    with_full = [n for n in listed if n not in separate + none]
+
+    page = " ".join(re.sub(r"<[^>]+>", "", read("packaging/site/index.html")).split())
+    assert f"for OpenRGB {qt6} (and Debian's {qt5})" in page
+    said = re.search(r"On (.+?) the OpenRGB plugin is a separate package\. (\w+) has none\.", page)
+    assert said and said.group(1).split(" and ") == separate and [said.group(2)] == none
+
+    readme = " ".join(read("README.md").split())
+    assert f"on {' and '.join(with_full)} to OpenRGB as well" in readme
+    assert (f"On {' and '.join(separate)} the OpenRGB plugin is a separate package, "
+            f"for OpenRGB {qt6} from openrgb.org, and {' and '.join(none)} has none.") in readme
+
+    # test_openrgb_plugin_package checks how Full brings the plugin. Only
+    # Fedora builds one in the RPM spec, which leaves openSUSE without.
+    assert with_full == ["Arch", "Debian"] and none == ["openSUSE"]
+    spec = read("packaging/rpm/hyperflux-next-v2.spec")
+    assert "%if 0%{?fedora}\n%package openrgb-plugin\n" in spec
+
+
 def test_arch_old_names():
     pkgbuild = read("packaging/arch/PKGBUILD")
     for part, old in TAKES_OVER.items():
