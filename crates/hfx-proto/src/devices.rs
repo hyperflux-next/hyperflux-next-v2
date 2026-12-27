@@ -684,15 +684,11 @@ pub const DEVICES: &[Device] = &[
             cmd(0x05, 0x03, &[1]),
             cmd(0x05, 0x04, &[1]),
             cmd(0x05, 0x08, &[80]),
-            cmd(0x05, 0x0b, &[1]),
-            cmd(0x05, 0x0c, &[4]),
             cmd(0x05, 0x80, &[1]),
             cmd(0x05, 0x81, &[80]),
             cmd(0x05, 0x84, &[1]),
             cmd(0x05, 0x88, &[80]),
             cmd(0x05, 0x8a, &[1]),
-            cmd(0x05, 0x8c, &[4]),
-            cmd(0x06, 0x02, &[2]),
             cmd(0x06, 0x03, &[2]),
             cmd(0x06, 0x08, &[6]),
             cmd(0x06, 0x09, &[80]),
@@ -952,16 +948,13 @@ pub const DEVICES: &[Device] = &[
             cmd(0x05, 0x81, &[80]),
             cmd(0x05, 0x84, &[1]),
             cmd(0x05, 0x8a, &[1]),
-            cmd(0x06, 0x02, &[2]),
             cmd(0x06, 0x03, &[2]),
             cmd(0x06, 0x08, &[6]),
             cmd(0x06, 0x09, &[80]),
-            cmd(0x06, 0x0c, &[80]),
             cmd(0x06, 0x80, &[2]),
             cmd(0x06, 0x88, &[6]),
             cmd(0x06, 0x89, &[80]),
             cmd(0x06, 0x8b, &[80]),
-            cmd(0x06, 0x8c, &[80]),
             cmd(0x06, 0x8e, &[14]),
             cmd(0x07, 0x03, &[2]),
             cmd(0x07, 0x08, &[2]),
@@ -1399,23 +1392,38 @@ mod tests {
 
     #[test]
     fn macros_on_the_tested_pair_only() {
-        let make = report::build(0x1f, 0x06, 0x02, &[0, 1]);
+        // 06:08 gives a macro its room, which makes it. Only the 35K keeps a
+        // name for one, and neither needs 06:02 first.
+        let room = report::build(0x1f, 0x06, 0x08, &[0, 1, 0, 0, 0, 16]);
         let contents = report::build(0x1f, 0x06, 0x09, &[0; 80]);
-        for d in DEVICES {
-            let want = if matches!(d.product_id, 0x00cd | 0x0296) {
+        let name = report::build(0x1f, 0x06, 0x0c, &[0; 80]);
+        let made_first = report::build(0x1f, 0x06, 0x02, &[0, 1]);
+        let listed = |yes: bool| {
+            if yes {
                 Ok(())
             } else {
                 Err(CommandRefusal::NotListed)
-            };
-            assert_eq!(check_command(d, &make), want, "{}", d.name);
-            assert_eq!(check_command(d, &contents), want, "{}", d.name);
+            }
+        };
+        for d in DEVICES {
+            let pair = matches!(d.product_id, 0x00cd | 0x0296);
+            assert_eq!(check_command(d, &room), listed(pair), "{}", d.name);
+            assert_eq!(check_command(d, &contents), listed(pair), "{}", d.name);
+            assert_eq!(
+                check_command(d, &name),
+                listed(d.product_id == 0x00cd),
+                "{}",
+                d.name
+            );
+            assert_eq!(check_command(d, &made_first), listed(false), "{}", d.name);
         }
     }
 
     #[test]
     fn profiles_per_model() {
-        // The 35K's own profiles can be made, switched and named. The
-        // DeathStalker's can only be read.
+        // The 35K's own profiles can be made, switched, named and deleted.
+        // The DeathStalker's can only be read. Neither took a colour or a
+        // reset on the real devices.
         let (mouse, keyboard) = (device(0x00cd).unwrap(), device(0x0296).unwrap());
         for (id, size) in [(0x80, 1), (0x81, 80), (0x84, 1), (0x8a, 1)] {
             let read = report::build(0x1f, 0x05, id, &[0; 80][..size]);
@@ -1423,17 +1431,15 @@ mod tests {
             assert_eq!(check_command(keyboard, &read), Ok(()), "05:{id:02x}");
         }
         let refused = Err(CommandRefusal::NotListed);
-        for (id, size) in [
-            (0x02, 1),
-            (0x03, 1),
-            (0x04, 1),
-            (0x08, 80),
-            (0x0b, 1),
-            (0x0c, 4),
-        ] {
+        for (id, size) in [(0x02, 1), (0x03, 1), (0x04, 1), (0x08, 80)] {
             let write = report::build(0x1f, 0x05, id, &[0; 80][..size]);
             assert_eq!(check_command(mouse, &write), Ok(()), "05:{id:02x}");
             assert_eq!(check_command(keyboard, &write), refused, "05:{id:02x}");
+        }
+        for (id, size) in [(0x0b, 1), (0x0c, 4), (0x8c, 4)] {
+            let unused = report::build(0x1f, 0x05, id, &[0; 80][..size]);
+            assert_eq!(check_command(mouse, &unused), refused, "05:{id:02x}");
+            assert_eq!(check_command(keyboard, &unused), refused, "05:{id:02x}");
         }
     }
 }

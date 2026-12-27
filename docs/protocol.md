@@ -456,8 +456,8 @@ the 35K) or a key (id `0x0d`, the DeathStalker) does. The arguments are
 slot, button or key, layer, function, data length and five bytes of data,
 in a data size of 10, or 80 as Synapse pads them. The slot must be 0 to 5,
 the layer 0 or 1 (Hypershift), and the bytes past the data length zero.
-Both take macros too (class `0x06`): list, make, delete, name, size and
-contents.
+Both keep macros too (class `0x06`): the list, the room one takes, which
+makes it, its contents and deleting it. Only the 35K keeps a macro's name.
 
 #### Lighting bursts
 
