@@ -663,14 +663,14 @@ pub const DEVICES: &[Device] = &[
             cmd(0x00, 0x84, &[2]),
             cmd(0x00, 0x85, &[1]),
             cmd(0x00, 0x86, &[2]),
-            cmd(0x02, 0x0c, &[10]),
+            cmd(0x02, 0x0c, &[10, 80]),
             cmd(0x02, 0x14, &[2]),
             cmd(0x02, 0x16, &[2]),
             cmd(0x02, 0x17, &[2]),
             cmd(0x02, 0x22, &[2]),
             cmd(0x02, 0x23, &[2]),
             cmd(0x02, 0x84, &[80]),
-            cmd(0x02, 0x8c, &[10]),
+            cmd(0x02, 0x8c, &[10, 80]),
             cmd(0x02, 0x94, &[2]),
             cmd(0x02, 0x96, &[2]),
             cmd(0x02, 0x97, &[2]),
@@ -941,8 +941,8 @@ pub const DEVICES: &[Device] = &[
             cmd(0x00, 0x82, &[22]),
             cmd(0x00, 0x84, &[2]),
             cmd(0x00, 0x86, &[2]),
-            cmd(0x02, 0x0d, &[10]),
-            cmd(0x02, 0x8d, &[10]),
+            cmd(0x02, 0x0d, &[10, 80]),
+            cmd(0x02, 0x8d, &[10, 80]),
             cmd(0x02, 0x8f, &[80]),
             cmd(0x03, 0x00, &[3]),
             cmd(0x03, 0x02, &[3]),
@@ -1214,12 +1214,13 @@ pub fn check_command(device: &Device, report: &Report) -> Result<(), CommandRefu
         }
     }
     if class == 0x02 && matches!(id, 0x0c | 0x0d) {
-        // Slot, button or key, layer, function, data length, then the data.
-        // Slot 0 is what the device does now, 1 to 5 are its own profiles.
+        // Slot, button or key, layer, function, data length, then five bytes
+        // of data, which Synapse pads to 80. Slot 0 is what the device does
+        // now, 1 to 5 are its own profiles.
         let args = &report[report::ARGS..args_end];
         if let [slot, control, layer, _, len, data @ ..] = args {
             let used = usize::from(*len);
-            let fits = used <= data.len() && data[used..].iter().all(|b| *b == 0);
+            let fits = used <= 5 && data[used..].iter().all(|b| *b == 0);
             if *slot > 5 || *control == 0 || *layer > 1 || !fits {
                 return Err(CommandRefusal::Assignment);
             }
@@ -1373,6 +1374,17 @@ mod tests {
         assert_eq!(key(&tilt), Ok(()));
         for (at, value) in [(0, 6), (1, 0), (2, 2), (4, 6), (9, 1)] {
             let mut wrong = tilt;
+            wrong[at] = value;
+            assert_eq!(button(&wrong), Err(CommandRefusal::Assignment), "{at}");
+            assert_eq!(key(&wrong), Err(CommandRefusal::Assignment), "{at}");
+        }
+        // Synapse sends the same ten bytes padded to 80
+        let mut padded = [0; 80];
+        padded[..10].copy_from_slice(&tilt);
+        assert_eq!(button(&padded), Ok(()));
+        assert_eq!(key(&padded), Ok(()));
+        for (at, value) in [(4, 6), (10, 1), (79, 1)] {
+            let mut wrong = padded;
             wrong[at] = value;
             assert_eq!(button(&wrong), Err(CommandRefusal::Assignment), "{at}");
             assert_eq!(key(&wrong), Err(CommandRefusal::Assignment), "{at}");

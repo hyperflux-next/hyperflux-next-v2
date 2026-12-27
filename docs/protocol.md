@@ -453,10 +453,11 @@ Setting the device mode (class `0x00`, id `0x04`) accepts mode `0x00` or
 
 The two tested devices also take what a button (class `0x02`, id `0x0c`,
 the 35K) or a key (id `0x0d`, the DeathStalker) does. The arguments are
-slot, button or key, layer, function, data length and five bytes of data.
-The slot must be 0 to 5, the layer 0 or 1 (Hypershift), and the bytes past
-the data length zero. Both take macros too (class `0x06`): list, make,
-delete, name, size and contents.
+slot, button or key, layer, function, data length and five bytes of data,
+in a data size of 10, or 80 as Synapse pads them. The slot must be 0 to 5,
+the layer 0 or 1 (Hypershift), and the bytes past the data length zero.
+Both take macros too (class `0x06`): list, make, delete, name, size and
+contents.
 
 #### Lighting bursts
 
