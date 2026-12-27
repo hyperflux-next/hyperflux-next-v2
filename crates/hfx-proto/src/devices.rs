@@ -1306,4 +1306,25 @@ mod tests {
             assert_eq!(check_command(other, &charge_limit), refused, "{pid:04x}");
         }
     }
+
+    #[test]
+    fn profiles_read_only() {
+        // The 35K's profile slots can be read, but nothing may make, delete,
+        // switch, rename or colour one.
+        let mouse = device(0x00cd).unwrap();
+        let which_is_on = report::build(0x1f, 0x05, 0x84, &[0]);
+        assert_eq!(check_command(mouse, &which_is_on), Ok(()));
+        let refused = Err(CommandRefusal::NotListed);
+        for (id, size) in [
+            (0x02, 1),
+            (0x03, 1),
+            (0x04, 1),
+            (0x08, 80),
+            (0x0b, 1),
+            (0x0c, 4),
+        ] {
+            let write = report::build(0x1f, 0x05, id, &[0; 80][..size]);
+            assert_eq!(check_command(mouse, &write), refused, "05:{id:02x}");
+        }
+    }
 }
