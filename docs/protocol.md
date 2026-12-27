@@ -446,7 +446,8 @@ The class, id and data size must be in the device's command list
 1.1 send to the device. A few models also have settings recorded from
 Razer Synapse on them: the DeathStalker V2 Pro TKL's sleep and dimming
 timers, and the Basilisk V3 Pro 35K's Smart Dimming, scroll levels,
-charge limit and tracking distance.
+charge limit and tracking distance. For the 35K, the questions about its
+own profiles pass too, but nothing that changes them.
 Setting the device mode (class `0x00`, id `0x04`) accepts mode `0x00` or
 `0x03` with a zero second byte, and nothing else.
 
