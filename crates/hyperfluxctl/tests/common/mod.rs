@@ -8,9 +8,10 @@
 
 use hfx_proto::errors::{ErrorCode, rpc_error, rpc_error_with};
 use hfx_proto::framing::{read_frame, write_frame};
-use hfx_proto::ids::{DeviceId, DeviceName, MonotonicMs};
+use hfx_proto::ids::{DeviceId, DeviceName, MonotonicMs, ReportHex};
 use hfx_proto::messages::{CaptureResult, DeviceInfo, DeviceKind, RouteList, Snapshot, Support};
 use hfx_proto::negotiation::negotiate;
+use hfx_proto::report;
 use hfx_proto::rpc::{Call, Request, decode_request, encode_error, encode_result};
 use hyperfluxctl::system::{Output, Runner, System};
 use hyperfluxctl::{Context, Failure, Prompt};
@@ -225,6 +226,26 @@ fn answer(request: &Request, state: &Mutex<State>, features: &mut Vec<String>) -
             )
         }
         Call::ProbeReceiver(_) => fixture("probe-receiver-reply.json"),
+        Call::Transact(p) => {
+            // A mouse with three buttons and a keyboard with twelve keys,
+            // each doing what it does out of the box.
+            let mut answer = *p.report.bytes();
+            let asked = answer[report::ARGS..report::ARGS + 3].to_vec();
+            let args = match (answer[report::CLASS], answer[report::COMMAND]) {
+                (0x02, 0x84) => vec![3, 1, 2, 3],
+                (0x02, 0x8c) => vec![0, asked[1], asked[2], 1, 1, asked[1]],
+                (0x02, 0x8f) => {
+                    let keys = (asked[2].max(1)..=12).take(9);
+                    let mut page = asked;
+                    page.extend(keys.flat_map(|k| [k, 2, 2, 0, k + 3, 0, 0, 0]));
+                    page
+                }
+                _ => Vec::new(),
+            };
+            answer[report::STATUS] = report::STATUS_SUCCESS;
+            answer[report::ARGS..report::ARGS + args.len()].copy_from_slice(&args);
+            json!({"outcome": "matched", "response": ReportHex::from_bytes(answer)})
+        }
         _ => return encode_error(id, &rpc_error(ErrorCode::FeatureUnavailable)).unwrap(),
     };
     encode_result(id, &result).unwrap()

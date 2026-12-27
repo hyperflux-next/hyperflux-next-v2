@@ -12,6 +12,7 @@
 #![deny(unsafe_code)]
 
 pub mod args;
+pub mod assignments;
 pub mod bench;
 pub mod bridge;
 pub mod bundle;

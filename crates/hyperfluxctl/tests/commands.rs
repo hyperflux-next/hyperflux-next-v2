@@ -600,6 +600,20 @@ fn report_file() {
     }
     assert_eq!(json["capture"]["guide"]["seconds"], 1);
     assert_eq!(json["bench"]["iterations"], 200);
+    // Each list, then what each button does, on both layers. The keyboard's
+    // second page has three keys, so it is the last.
+    let asked = |product: &str| {
+        let devices = json["assignments"]["devices"].as_array().unwrap();
+        let device = devices.iter().find(|d| d["product_id"] == product).unwrap();
+        let answers = device["answers"].as_array().unwrap();
+        let ask = |a: &serde_json::Value| format!("{} {}", a["ask"], a["args"]).replace('"', "");
+        answers.iter().map(ask).collect::<Vec<_>>().join(", ")
+    };
+    let buttons = "02/84 , 02/8c 000100, 02/8c 000101, 02/8c 000200, 02/8c 000201, \
+                   02/8c 000300, 02/8c 000301";
+    assert_eq!(asked("00cd"), buttons);
+    let keys = "02/8f 000000, 02/8f 00000a, 02/8f 000100, 02/8f 00010a";
+    assert_eq!(asked("0296"), keys);
     // The fake runner has no journalctl. The report says the journal
     // couldn't be read rather than leaving it out.
     assert_eq!(json["journal"]["readable"], false);
@@ -659,6 +673,9 @@ fn report_without_routes() {
     let json: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(json["bench"], serde_json::json!({"error": why}));
+    // Nobody to ask about buttons either, and bench has said so.
+    let none = serde_json::json!({"slot": 0, "devices": [], "none": why});
+    assert_eq!(json["assignments"], none);
     assert_eq!(json["devices"]["devices"][0]["support"], "listed");
     assert_eq!(json["capture"]["events"].as_array().unwrap().len(), 2);
     assert!(json["probe_receiver"]["receivers"].is_array());

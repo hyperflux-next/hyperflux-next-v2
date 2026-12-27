@@ -191,10 +191,15 @@ to:
 
 The result is one `hyperflux-next-report-*.json` file. It holds the output
 of `devices`, `doctor`, `probe receiver` and `bench --defaults`, the guided
-capture, and the lines of this boot's bridge and keeper logs about
-OpenRazer, refused commands, serials and the cable. Key presses and pointer
-movement are not recorded. There are no serial numbers in it either, and
+capture, what each button or key does now, and the lines of this boot's
+bridge and keeper logs about OpenRazer, refused commands, serials and the
+cable. Key presses and pointer movement are not recorded. There are no
+serial numbers in it either, and
 [privacy](privacy.md#files-for-bug-reports) lists what else it leaves out.
+
+An app that keeps drawing lighting on a device holds it the whole time,
+and the report then leaves that device's buttons or keys out. Its last
+lines name the device. Stop the effect and run the report again.
 
 Then post a
 [device report](https://github.com/hyperflux-next/hyperflux-next-v2/discussions/new?category=device-reports),

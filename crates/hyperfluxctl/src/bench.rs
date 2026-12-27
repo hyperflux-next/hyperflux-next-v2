@@ -205,10 +205,10 @@ pub fn defaults_table(devices: &[Measured], iterations: u16) -> String {
     out + &notes
 }
 
-struct Target<'a> {
-    route: &'a Route,
-    token: &'a RouteToken,
-    name: String,
+pub(crate) struct Target<'a> {
+    pub(crate) route: &'a Route,
+    pub(crate) token: &'a RouteToken,
+    pub(crate) name: String,
 }
 
 /// The wait the bridge has learned for the route's device, or the catalog's
@@ -233,7 +233,7 @@ fn device_of<'a>(snapshot: &'a Snapshot, route: &Route) -> Option<&'a DeviceInfo
 }
 
 #[derive(Serialize)]
-struct Skipped {
+pub(crate) struct Skipped {
     device_id: String,
     name: String,
     why: String,
@@ -262,7 +262,7 @@ impl fmt::Display for Skipped {
 /// The device `--device` names, or all online devices the bridge offers a
 /// route for, in the snapshot's order. The others with a route come back
 /// as skipped, with why.
-fn targets<'a>(
+pub(crate) fn targets<'a>(
     snapshot: &Snapshot,
     routes: &'a RouteList,
     wanted: Option<&str>,
@@ -315,7 +315,10 @@ fn invalid(error: hfx_proto::ids::ScalarError) -> Failure {
 }
 
 /// The device's lease, or who holds it instead.
-fn lease(client: &mut Client, target: &Target<'_>) -> Result<Result<LeaseId, String>, Failure> {
+pub(crate) fn lease(
+    client: &mut Client,
+    target: &Target<'_>,
+) -> Result<Result<LeaseId, String>, Failure> {
     let duration = LeaseDurationMs::new(LEASE_MS).map_err(invalid)?;
     let lease = client.acquire_lease(target.token, duration);
     let lease = lease.map_err(|e| bridge::failed("acquire-lease", &e))?;

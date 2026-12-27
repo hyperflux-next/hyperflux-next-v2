@@ -151,7 +151,9 @@ What each one holds:
   product ids in it. The rest of that list, which could tell one receiver
   from another, is left out.
 - `report` has what `devices`, a guided capture, `bench --defaults`,
-  Doctor and `probe receiver` print. From this boot's journal it adds the
+  Doctor and `probe receiver` print. It has each device's answers on what
+  its buttons or keys do (a key's function, never what was typed with it).
+  From this boot's journal it adds the
   bridge and keeper lines about OpenRazer, refused commands, serial
   reads, a device on its cable and the keeper. When the journal is long,
   it takes them from the last 64 KiB.
