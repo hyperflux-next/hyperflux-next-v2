@@ -461,7 +461,9 @@ devices, a button (`0x0c`) on the 35K and a key (`0x0d`) on the
 DeathStalker. The arguments are slot, button or key, layer, function, data
 length and five bytes of data, in a data size of 10, or 80 as Synapse pads
 them. The slot must be 0 to 5, the layer 0 or 1 (Hypershift), and the
-bytes past the data length zero.
+bytes past the data length zero. Slot 0 is what the device does now. On the
+35K, switching profiles (class `0x05`, id `0x04`) fills it again from the
+profile switched to, so a change made there is gone.
 Both keep macros too (class `0x06`): the list, the room one takes, which
 makes it, its contents and deleting it. Only the 35K keeps a macro's name.
 
