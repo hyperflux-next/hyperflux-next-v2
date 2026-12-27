@@ -692,6 +692,17 @@ pub const DEVICES: &[Device] = &[
             cmd(0x05, 0x88, &[80]),
             cmd(0x05, 0x8a, &[1]),
             cmd(0x05, 0x8c, &[4]),
+            cmd(0x06, 0x02, &[2]),
+            cmd(0x06, 0x03, &[2]),
+            cmd(0x06, 0x08, &[6]),
+            cmd(0x06, 0x09, &[80]),
+            cmd(0x06, 0x0c, &[80]),
+            cmd(0x06, 0x80, &[2]),
+            cmd(0x06, 0x88, &[6]),
+            cmd(0x06, 0x89, &[80]),
+            cmd(0x06, 0x8b, &[80]),
+            cmd(0x06, 0x8c, &[80]),
+            cmd(0x06, 0x8e, &[14]),
             cmd(0x07, 0x01, &[1]),
             cmd(0x07, 0x03, &[2]),
             cmd(0x07, 0x12, &[1]),
@@ -941,6 +952,17 @@ pub const DEVICES: &[Device] = &[
             cmd(0x05, 0x81, &[80]),
             cmd(0x05, 0x84, &[1]),
             cmd(0x05, 0x8a, &[1]),
+            cmd(0x06, 0x02, &[2]),
+            cmd(0x06, 0x03, &[2]),
+            cmd(0x06, 0x08, &[6]),
+            cmd(0x06, 0x09, &[80]),
+            cmd(0x06, 0x0c, &[80]),
+            cmd(0x06, 0x80, &[2]),
+            cmd(0x06, 0x88, &[6]),
+            cmd(0x06, 0x89, &[80]),
+            cmd(0x06, 0x8b, &[80]),
+            cmd(0x06, 0x8c, &[80]),
+            cmd(0x06, 0x8e, &[14]),
             cmd(0x07, 0x03, &[2]),
             cmd(0x07, 0x08, &[2]),
             cmd(0x07, 0x0b, &[5]),
@@ -1361,6 +1383,21 @@ mod tests {
         assert_eq!(check_command(mouse, &swapped), refused);
         let swapped = report::build(0x1f, 0x02, 0x0c, &tilt);
         assert_eq!(check_command(keyboard, &swapped), refused);
+    }
+
+    #[test]
+    fn macros_on_the_tested_pair_only() {
+        let make = report::build(0x1f, 0x06, 0x02, &[0, 1]);
+        let contents = report::build(0x1f, 0x06, 0x09, &[0; 80]);
+        for d in DEVICES {
+            let want = if matches!(d.product_id, 0x00cd | 0x0296) {
+                Ok(())
+            } else {
+                Err(CommandRefusal::NotListed)
+            };
+            assert_eq!(check_command(d, &make), want, "{}", d.name);
+            assert_eq!(check_command(d, &contents), want, "{}", d.name);
+        }
     }
 
     #[test]
