@@ -173,6 +173,8 @@ const BASILISK_V3_PRO: &[Command] = &[
     cmd(0x02, 0x14, &[2]),
     cmd(0x02, 0x16, &[2]),
     cmd(0x02, 0x17, &[2]),
+    cmd(0x02, 0x84, &[80]),
+    cmd(0x02, 0x8c, &[10, 80]),
     cmd(0x02, 0x94, &[2]),
     cmd(0x02, 0x96, &[2]),
     cmd(0x02, 0x97, &[2]),
@@ -219,6 +221,8 @@ pub const DEVICES: &[Device] = &[
             cmd(0x00, 0x84, &[2]),
             cmd(0x00, 0x85, &[1]),
             cmd(0x00, 0x86, &[2]),
+            cmd(0x02, 0x84, &[80]),
+            cmd(0x02, 0x8c, &[10, 80]),
             cmd(0x03, 0x01, &[5]),
             cmd(0x03, 0x10, &[1]),
             cmd(0x04, 0x05, &[7]),
@@ -261,6 +265,8 @@ pub const DEVICES: &[Device] = &[
             cmd(0x00, 0x82, &[22]),
             cmd(0x00, 0x84, &[2]),
             cmd(0x00, 0x85, &[1]),
+            cmd(0x02, 0x84, &[80]),
+            cmd(0x02, 0x8c, &[10, 80]),
             cmd(0x04, 0x05, &[7]),
             cmd(0x04, 0x06, &[38]),
             cmd(0x04, 0x85, &[7]),
@@ -297,6 +303,8 @@ pub const DEVICES: &[Device] = &[
             cmd(0x00, 0x84, &[2]),
             cmd(0x00, 0x85, &[1]),
             cmd(0x00, 0x86, &[2]),
+            cmd(0x02, 0x84, &[80]),
+            cmd(0x02, 0x8c, &[10, 80]),
             cmd(0x03, 0x01, &[5]),
             cmd(0x03, 0x10, &[1]),
             cmd(0x04, 0x05, &[7]),
@@ -339,6 +347,8 @@ pub const DEVICES: &[Device] = &[
             cmd(0x00, 0x82, &[22]),
             cmd(0x00, 0x84, &[2]),
             cmd(0x00, 0x85, &[1]),
+            cmd(0x02, 0x84, &[80]),
+            cmd(0x02, 0x8c, &[10, 80]),
             cmd(0x04, 0x05, &[7]),
             cmd(0x04, 0x06, &[38]),
             cmd(0x04, 0x85, &[7]),
@@ -376,6 +386,8 @@ pub const DEVICES: &[Device] = &[
             cmd(0x00, 0x82, &[22]),
             cmd(0x00, 0x84, &[2]),
             cmd(0x00, 0x85, &[1]),
+            cmd(0x02, 0x84, &[80]),
+            cmd(0x02, 0x8c, &[10, 80]),
             cmd(0x04, 0x05, &[7]),
             cmd(0x04, 0x06, &[38]),
             cmd(0x04, 0x85, &[7]),
@@ -412,6 +424,8 @@ pub const DEVICES: &[Device] = &[
             cmd(0x00, 0x84, &[2]),
             cmd(0x00, 0x85, &[1]),
             cmd(0x00, 0x86, &[2]),
+            cmd(0x02, 0x84, &[80]),
+            cmd(0x02, 0x8c, &[10, 80]),
             cmd(0x03, 0x01, &[5]),
             cmd(0x03, 0x0a, &[1]),
             cmd(0x03, 0x0d, &[3, 7, 10]),
@@ -476,6 +490,8 @@ pub const DEVICES: &[Device] = &[
             cmd(0x00, 0x84, &[2]),
             cmd(0x00, 0x85, &[1]),
             cmd(0x00, 0x86, &[2]),
+            cmd(0x02, 0x84, &[80]),
+            cmd(0x02, 0x8c, &[10, 80]),
             cmd(0x04, 0x05, &[7]),
             cmd(0x04, 0x06, &[38]),
             cmd(0x04, 0x85, &[7]),
@@ -519,6 +535,8 @@ pub const DEVICES: &[Device] = &[
             cmd(0x00, 0x82, &[22]),
             cmd(0x00, 0x84, &[2]),
             cmd(0x00, 0x85, &[1]),
+            cmd(0x02, 0x84, &[80]),
+            cmd(0x02, 0x8c, &[10, 80]),
             cmd(0x04, 0x05, &[7]),
             cmd(0x04, 0x06, &[38]),
             cmd(0x04, 0x85, &[7]),
@@ -554,6 +572,8 @@ pub const DEVICES: &[Device] = &[
             cmd(0x00, 0x82, &[22]),
             cmd(0x00, 0x84, &[2]),
             cmd(0x00, 0xc0, &[1]),
+            cmd(0x02, 0x84, &[80]),
+            cmd(0x02, 0x8c, &[10, 80]),
             cmd(0x04, 0x05, &[7]),
             cmd(0x04, 0x06, &[38]),
             cmd(0x04, 0x85, &[7]),
@@ -589,6 +609,8 @@ pub const DEVICES: &[Device] = &[
             cmd(0x00, 0x82, &[22]),
             cmd(0x00, 0x84, &[2]),
             cmd(0x00, 0xc0, &[1]),
+            cmd(0x02, 0x84, &[80]),
+            cmd(0x02, 0x8c, &[10, 80]),
             cmd(0x04, 0x05, &[7]),
             cmd(0x04, 0x06, &[38]),
             cmd(0x04, 0x85, &[7]),
@@ -627,6 +649,8 @@ pub const DEVICES: &[Device] = &[
             cmd(0x00, 0x82, &[22]),
             cmd(0x00, 0x84, &[2]),
             cmd(0x00, 0x85, &[1]),
+            cmd(0x02, 0x84, &[80]),
+            cmd(0x02, 0x8c, &[10, 80]),
             cmd(0x04, 0x05, &[7]),
             cmd(0x04, 0x06, &[38]),
             cmd(0x04, 0x85, &[7]),
@@ -787,6 +811,8 @@ pub const DEVICES: &[Device] = &[
             cmd(0x00, 0x82, &[22]),
             cmd(0x00, 0x84, &[2]),
             cmd(0x00, 0x86, &[2]),
+            cmd(0x02, 0x84, &[80]),
+            cmd(0x02, 0x8c, &[10, 80]),
             cmd(0x0f, 0x02, &[6, 9, 12]),
             cmd(0x0f, 0x03, &[14]),
             cmd(0x0f, 0x04, &[3]),
@@ -827,6 +853,8 @@ pub const DEVICES: &[Device] = &[
             cmd(0x00, 0x82, &[22]),
             cmd(0x00, 0x84, &[2]),
             cmd(0x00, 0x86, &[2]),
+            cmd(0x02, 0x8d, &[10, 80]),
+            cmd(0x02, 0x8f, &[80]),
             cmd(0x03, 0x00, &[3]),
             cmd(0x03, 0x01, &[5]),
             cmd(0x03, 0x02, &[3]),
@@ -866,6 +894,8 @@ pub const DEVICES: &[Device] = &[
             cmd(0x00, 0x82, &[22]),
             cmd(0x00, 0x84, &[2]),
             cmd(0x00, 0x86, &[2]),
+            cmd(0x02, 0x8d, &[10, 80]),
+            cmd(0x02, 0x8f, &[80]),
             cmd(0x03, 0x00, &[3]),
             cmd(0x03, 0x02, &[3]),
             cmd(0x03, 0x80, &[3]),
@@ -901,6 +931,8 @@ pub const DEVICES: &[Device] = &[
             cmd(0x00, 0x82, &[22]),
             cmd(0x00, 0x84, &[2]),
             cmd(0x00, 0x86, &[2]),
+            cmd(0x02, 0x8d, &[10, 80]),
+            cmd(0x02, 0x8f, &[80]),
             cmd(0x03, 0x00, &[3]),
             cmd(0x03, 0x02, &[3]),
             cmd(0x03, 0x80, &[3]),
@@ -994,6 +1026,8 @@ pub const DEVICES: &[Device] = &[
             cmd(0x00, 0x82, &[22]),
             cmd(0x00, 0x84, &[2]),
             cmd(0x00, 0x86, &[2]),
+            cmd(0x02, 0x8d, &[10, 80]),
+            cmd(0x02, 0x8f, &[80]),
             cmd(0x03, 0x00, &[3]),
             cmd(0x03, 0x02, &[3]),
             cmd(0x03, 0x80, &[3]),
@@ -1031,6 +1065,8 @@ pub const DEVICES: &[Device] = &[
             cmd(0x00, 0x82, &[22]),
             cmd(0x00, 0x84, &[2]),
             cmd(0x00, 0x86, &[2]),
+            cmd(0x02, 0x8d, &[10, 80]),
+            cmd(0x02, 0x8f, &[80]),
             cmd(0x0f, 0x02, &[6, 9, 12]),
             cmd(0x0f, 0x03, &[59]),
             cmd(0x0f, 0x04, &[3]),
@@ -1065,6 +1101,8 @@ pub const DEVICES: &[Device] = &[
             cmd(0x00, 0x84, &[2]),
             cmd(0x00, 0x86, &[2]),
             cmd(0x00, 0xc0, &[1]),
+            cmd(0x02, 0x8d, &[10, 80]),
+            cmd(0x02, 0x8f, &[80]),
             cmd(0x03, 0x00, &[3]),
             cmd(0x03, 0x80, &[3]),
             cmd(0x07, 0x80, &[2]),
@@ -1388,6 +1426,34 @@ mod tests {
         assert_eq!(check_command(mouse, &swapped), refused);
         let swapped = report::build(0x1f, 0x02, 0x0c, &tilt);
         assert_eq!(check_command(keyboard, &swapped), refused);
+    }
+
+    #[test]
+    fn assignment_reads() {
+        // Every mouse or keyboard we route says what its buttons or keys do.
+        // Changing them stays with the tested pair.
+        for d in DEVICES {
+            let (list, read, write, tested) = match d.kind {
+                Kind::Mouse => (0x84, 0x8c, 0x0c, 0x00cd),
+                Kind::Keyboard => (0x8f, 0x8d, 0x0d, 0x0296),
+            };
+            let routed = d.tier != Tier::Listed;
+            let ask = |id, size| check_command(d, &report::build(0x1f, 0x02, id, &[0; 80][..size]));
+            let listed = |yes: bool| {
+                if yes {
+                    Ok(())
+                } else {
+                    Err(CommandRefusal::NotListed)
+                }
+            };
+            assert_eq!(ask(list, 80), listed(routed), "{}", d.name);
+            assert_eq!(ask(read, 10), listed(routed), "{}", d.name);
+            let mut change = [0; 10];
+            change[1] = 1;
+            let change = report::build(0x1f, 0x02, write, &change);
+            let yes = listed(d.product_id == tested);
+            assert_eq!(check_command(d, &change), yes, "{}", d.name);
+        }
     }
 
     #[test]

@@ -94,6 +94,11 @@ OpenRGB send the device through its own dongle, and it refuses commands
 missing from the device's table. Lighting should therefore work in the
 apps listed above. If an effect does nothing, please report it.
 
+Apps can also ask a checked mouse or keyboard what each button or key
+does. Changing that works on the tested Basilisk V3 Pro 35K and
+DeathStalker V2 Pro TKL. Other models get it once an owner's report
+shows their answers are the same.
+
 The bridge asks each device for its battery level when it connects, after
 resume, and every ten minutes unless the device reports it on its own.
 A device that answers that it cannot tell is not asked again, and shows

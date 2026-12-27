@@ -451,11 +451,17 @@ DeathStalker's profiles can be read, but nothing that changes them passes.
 Setting the device mode (class `0x00`, id `0x04`) accepts mode `0x00` or
 `0x03` with a zero second byte, and nothing else.
 
-The two tested devices also take what a button (class `0x02`, id `0x0c`,
-the 35K) or a key (id `0x0d`, the DeathStalker) does. The arguments are
-slot, button or key, layer, function, data length and five bytes of data,
-in a data size of 10, or 80 as Synapse pads them. The slot must be 0 to 5,
-the layer 0 or 1 (Hypershift), and the bytes past the data length zero.
+A tested or checked mouse can say which buttons it has (class `0x02`, id
+`0x84`), as a count and then their numbers. It also says what one of them
+does (`0x8c`, with slot, button and layer). A keyboard answers for one key
+(`0x8d`) or lists them (`0x8f`, with slot, layer and the first key wanted).
+A page of that list holds nine keys, eight bytes each: key, function, data
+length and five bytes of data. Changing them passes only on the two tested
+devices, a button (`0x0c`) on the 35K and a key (`0x0d`) on the
+DeathStalker. The arguments are slot, button or key, layer, function, data
+length and five bytes of data, in a data size of 10, or 80 as Synapse pads
+them. The slot must be 0 to 5, the layer 0 or 1 (Hypershift), and the
+bytes past the data length zero.
 Both keep macros too (class `0x06`): the list, the room one takes, which
 makes it, its contents and deleting it. Only the 35K keeps a macro's name.
 
