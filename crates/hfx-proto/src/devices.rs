@@ -687,6 +687,11 @@ pub const DEVICES: &[Device] = &[
             cmd(0x07, 0x84, &[2]),
             cmd(0x07, 0x92, &[1]),
             cmd(0x07, 0x93, &[3]),
+            cmd(0x0b, 0x03, &[3]),
+            cmd(0x0b, 0x05, &[10]),
+            cmd(0x0b, 0x0b, &[4]),
+            cmd(0x0b, 0x85, &[10]),
+            cmd(0x0b, 0x8b, &[4]),
             cmd(0x0f, 0x02, &[6, 9, 12]),
             cmd(0x0f, 0x03, &[44, 71]),
             cmd(0x0f, 0x04, &[3]),
@@ -1280,15 +1285,20 @@ mod tests {
         // other Basilisk V3 Pro models share the rest of the 35K's list.
         let smart_dimming = report::build(0x1f, 0x07, 0x13, &[1, 1, 1]);
         let charge_limit = report::build(0x1f, 0x07, 0x12, &[0xd0]);
+        let one_height = report::build(0x1f, 0x0b, 0x0b, &[0, 4, 1, 2]);
+        let two_heights = report::build(0x1f, 0x0b, 0x05, &[0, 4, 12, 11, 0, 0, 0, 0, 0, 0]);
         let dim_lighting = report::build(0x9f, 0x07, 0x0b, &[0, 1, 2, 0x58, 0x14]);
         let (mouse, keyboard) = (device(0x00cd).unwrap(), device(0x0296).unwrap());
         assert_eq!(check_command(mouse, &smart_dimming), Ok(()));
         assert_eq!(check_command(mouse, &charge_limit), Ok(()));
+        assert_eq!(check_command(mouse, &one_height), Ok(()));
+        assert_eq!(check_command(mouse, &two_heights), Ok(()));
         assert_eq!(check_command(keyboard, &dim_lighting), Ok(()));
         for pid in [0x00ab, 0x00d7] {
             let other = device(pid).unwrap();
             let refused = Err(CommandRefusal::NotListed);
             assert_eq!(check_command(other, &smart_dimming), refused, "{pid:04x}");
+            assert_eq!(check_command(other, &two_heights), refused, "{pid:04x}");
             assert_eq!(check_command(other, &charge_limit), refused, "{pid:04x}");
         }
     }
