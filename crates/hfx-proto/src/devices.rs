@@ -680,10 +680,18 @@ pub const DEVICES: &[Device] = &[
             cmd(0x04, 0x06, &[38]),
             cmd(0x04, 0x85, &[7]),
             cmd(0x04, 0x86, &[38]),
+            cmd(0x05, 0x02, &[1]),
+            cmd(0x05, 0x03, &[1]),
+            cmd(0x05, 0x04, &[1]),
+            cmd(0x05, 0x08, &[80]),
+            cmd(0x05, 0x0b, &[1]),
+            cmd(0x05, 0x0c, &[4]),
             cmd(0x05, 0x80, &[1]),
             cmd(0x05, 0x81, &[80]),
             cmd(0x05, 0x84, &[1]),
+            cmd(0x05, 0x88, &[80]),
             cmd(0x05, 0x8a, &[1]),
+            cmd(0x05, 0x8c, &[4]),
             cmd(0x07, 0x01, &[1]),
             cmd(0x07, 0x03, &[2]),
             cmd(0x07, 0x12, &[1]),
@@ -929,6 +937,10 @@ pub const DEVICES: &[Device] = &[
             cmd(0x03, 0x02, &[3]),
             cmd(0x03, 0x80, &[3]),
             cmd(0x03, 0x82, &[3]),
+            cmd(0x05, 0x80, &[1]),
+            cmd(0x05, 0x81, &[80]),
+            cmd(0x05, 0x84, &[1]),
+            cmd(0x05, 0x8a, &[1]),
             cmd(0x07, 0x03, &[2]),
             cmd(0x07, 0x08, &[2]),
             cmd(0x07, 0x0b, &[5]),
@@ -1352,12 +1364,15 @@ mod tests {
     }
 
     #[test]
-    fn profiles_read_only() {
-        // The 35K's profile slots can be read, but nothing may make, delete,
-        // switch, rename or colour one.
-        let mouse = device(0x00cd).unwrap();
-        let which_is_on = report::build(0x1f, 0x05, 0x84, &[0]);
-        assert_eq!(check_command(mouse, &which_is_on), Ok(()));
+    fn profiles_per_model() {
+        // The 35K's own profiles can be made, switched and named. The
+        // DeathStalker's can only be read.
+        let (mouse, keyboard) = (device(0x00cd).unwrap(), device(0x0296).unwrap());
+        for (id, size) in [(0x80, 1), (0x81, 80), (0x84, 1), (0x8a, 1)] {
+            let read = report::build(0x1f, 0x05, id, &[0; 80][..size]);
+            assert_eq!(check_command(mouse, &read), Ok(()), "05:{id:02x}");
+            assert_eq!(check_command(keyboard, &read), Ok(()), "05:{id:02x}");
+        }
         let refused = Err(CommandRefusal::NotListed);
         for (id, size) in [
             (0x02, 1),
@@ -1368,7 +1383,8 @@ mod tests {
             (0x0c, 4),
         ] {
             let write = report::build(0x1f, 0x05, id, &[0; 80][..size]);
-            assert_eq!(check_command(mouse, &write), refused, "05:{id:02x}");
+            assert_eq!(check_command(mouse, &write), Ok(()), "05:{id:02x}");
+            assert_eq!(check_command(keyboard, &write), refused, "05:{id:02x}");
         }
     }
 }
