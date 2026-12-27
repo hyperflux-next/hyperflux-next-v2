@@ -27,7 +27,7 @@
 %global old_names 1:1.0.1
 
 Name:           hyperflux-next-v2
-Version:        1.0.9
+Version:        1.1.0
 Release:        1%{?dist}
 Summary:        Razer devices on a HyperFlux V2 receiver
 License:        GPL-2.0-only
@@ -295,5 +295,5 @@ fi
 %endif
 
 %changelog
-* Sat Dec 26 2026 offalexjackson777-stack <offalexjackson777-stack@users.noreply.github.com> - 1.0.9-1
-- HyperFlux Next V2 1.0.9
+* Sun Dec 27 2026 offalexjackson777-stack <offalexjackson777-stack@users.noreply.github.com> - 1.1.0-1
+- HyperFlux Next V2 1.1.0
