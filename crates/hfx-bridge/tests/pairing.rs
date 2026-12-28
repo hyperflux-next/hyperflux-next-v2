@@ -8,7 +8,7 @@ mod common;
 use common::{Harness, token, wait_for};
 use hfx_bridge::sim::Sim;
 use hfx_proto::client::{Client, ClientError};
-use hfx_proto::devices::{pairing_command, unpair_command};
+use hfx_proto::devices::{Kind, pairing_command, unpair_command};
 use hfx_proto::framing::{read_frame, write_frame};
 use hfx_proto::ids::LeaseDurationMs;
 use hfx_proto::messages::{Lane, LeaseOutcome, Pairing, PairingEnd, PairingResult, PairingStep};
@@ -58,9 +58,10 @@ fn answer_later(sim: &Sim, command: Report, said: &'static [u8]) -> thread::Join
 fn look_and_pair() {
     let h = Harness::start();
     let mut c = client(&h);
-    let look = pairing_command(true, None);
-    let sent = answer_later(&h.sim, look, &[0x05, 0x37, 0x02, 0x01, 0x00, 0xcd]);
-    let result = ask(&mut c, PairingStep::Look, None).unwrap();
+    // A keyboard's look goes to the keyboard's slot.
+    let look = pairing_command(true, Kind::Keyboard, None);
+    let sent = answer_later(&h.sim, look, &[0x05, 0x37, 0x02, 0x01, 0x02, 0x96]);
+    let result = ask(&mut c, PairingStep::Look, Some(0x0296)).unwrap();
     sent.join().unwrap();
     assert_eq!(result.end, PairingEnd::Done);
     assert_eq!(result.answer.unwrap().bytes()[0], report::STATUS_SUCCESS);
@@ -69,13 +70,13 @@ fn look_and_pair() {
         .iter()
         .map(|e| e.as_slice().to_vec())
         .collect();
-    assert_eq!(events, [vec![5, 0x37, 1], vec![5, 0x37, 2, 1, 0, 0xcd]]);
+    assert_eq!(events, [vec![5, 0x37, 1], vec![5, 0x37, 2, 1, 2, 0x96]]);
     // Both devices are free again.
     let keyboard = token(&mut c, Lane::Keyboard);
     let lease = common::lease(&mut c, &keyboard);
     c.release_lease(&lease).unwrap();
 
-    let pair = pairing_command(true, Some(0x00cd));
+    let pair = pairing_command(true, Kind::Mouse, Some(0x00cd));
     let sent = answer_later(&h.sim, pair, &[0x05, 0x36, 0x03]);
     let result = ask(&mut c, PairingStep::Pair, Some(0x00cd)).unwrap();
     sent.join().unwrap();
@@ -99,7 +100,7 @@ fn stops() {
     assert_eq!(result.end, PairingEnd::Stopped);
     assert_eq!(stopper.join().unwrap().end, PairingEnd::Stopped);
     let pid = Some(0x0296);
-    let wanted = [pairing_command(true, pid), pairing_command(false, pid)];
+    let wanted = [true, false].map(|start| pairing_command(start, Kind::Keyboard, pid));
     assert_eq!(commands(&h.sim), wanted);
 
     // So does the bridge's limit, and a client that goes.
@@ -124,7 +125,7 @@ fn stops() {
     wait_for(5, || commands(&h.sim).len() == 5);
     drop(gone);
     wait_for(5, || commands(&h.sim).len() == 6);
-    let (look, stop) = (pairing_command(true, None), pairing_command(false, None));
+    let [look, stop] = [true, false].map(|start| pairing_command(start, Kind::Mouse, None));
     assert_eq!(commands(&h.sim)[2..], [look, stop, look, stop]);
 }
 

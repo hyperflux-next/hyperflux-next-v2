@@ -54,18 +54,26 @@ pub const PAIRING_LIMIT_MS: u64 = 65_000;
 
 /// A pairing command as Synapse sends it to this receiver and OpenRazer to
 /// the HyperPolling dongle: look for devices (00:46), or pair one by its
-/// wireless id (00:41). 1 starts, 4 stops. OpenRazer sends them on 0x1f,
-/// the pointer's lane here, so they go on 0x08, where 00:bf is answered.
+/// wireless id (00:41). 1 starts, 4 stops. They go on 0x08, where 00:bf is
+/// answered. For a keyboard Synapse sets the transaction id's high bit
+/// (0x88): on 0x08 a look finds only the mouse.
 #[must_use]
-pub fn pairing_command(start: bool, pair: Option<u16>) -> Report {
+pub fn pairing_command(start: bool, kind: Kind, pair: Option<u16>) -> Report {
     let step = if start { 0x01 } else { 0x04 };
+    let tx = if kind == Kind::Keyboard { 0x88 } else { 0x08 };
     match pair {
         Some(pid) => {
             let [high, low] = pid.to_be_bytes();
-            report::build(0x08, 0x00, 0x41, &[step, high, low])
+            report::build(tx, 0x00, 0x41, &[step, high, low])
         }
-        None => report::build(0x08, 0x00, 0x46, &[step]),
+        None => report::build(tx, 0x00, 0x46, &[step]),
     }
+}
+
+/// The slot a look or pair for this device goes to.
+#[must_use]
+pub fn pairing_kind(product_id: Option<u16>) -> Kind {
+    product_id.and_then(device).map_or(Kind::Mouse, |d| d.kind)
 }
 
 /// Unpairs a device by its wireless id (00:42), on 0x08 like the others.
@@ -87,7 +95,9 @@ pub fn to_receiver(request: &Report) -> bool {
     let probe = (0..RECEIVER_PROBES.len()).any(|i| receiver_probe(i) == Some(*request));
     let pid = u16::from_be_bytes([request[report::ARGS + 1], request[report::ARGS + 2]]);
     let pairs = [None, pairable(pid).then_some(pid)];
-    let pairing = |start| pairs.iter().any(|p| *request == pairing_command(start, *p));
+    let kinds = [Kind::Mouse, Kind::Keyboard];
+    let command = |start, p| kinds.map(|k| pairing_command(start, k, p));
+    let pairing = |start| pairs.iter().any(|p| command(start, *p).contains(request));
     let unpair = u16::from_be_bytes([request[report::ARGS], request[report::ARGS + 1]]);
     let unpairs = pairable(unpair) && *request == unpair_command(unpair);
     probe || pairing(true) || pairing(false) || unpairs
@@ -1324,16 +1334,19 @@ mod tests {
     #[test]
     fn receiver_commands() {
         assert!((0..4).filter_map(receiver_probe).all(|r| to_receiver(&r)));
-        assert!(to_receiver(&pairing_command(true, None)));
-        assert!(to_receiver(&pairing_command(false, Some(0x0296))));
+        let keyboard = pairing_kind(Some(0x0296));
+        assert_eq!(
+            pairing_command(true, keyboard, None)[report::TRANSACTION_ID],
+            0x88
+        );
+        assert!(to_receiver(&pairing_command(true, Kind::Mouse, None)));
+        assert!(to_receiver(&pairing_command(false, keyboard, Some(0x0296))));
         assert!(to_receiver(&unpair_command(0x00cd)));
         // Not a device the list lacks, or a lane's id.
         let listed = DEVICES.iter().find(|d| d.tier == Tier::Listed).unwrap();
-        assert!(!to_receiver(&pairing_command(
-            true,
-            Some(listed.product_id)
-        )));
-        assert!(!to_receiver(&pairing_command(true, Some(0x1234))));
+        let pair = |pid| pairing_command(true, Kind::Mouse, Some(pid));
+        assert!(!to_receiver(&pair(listed.product_id)));
+        assert!(!to_receiver(&pair(0x1234)));
         assert!(!to_receiver(&unpair_command(listed.product_id)));
         assert!(!to_receiver(&report::build(0x1f, 0x00, 0x46, &[0x01])));
     }

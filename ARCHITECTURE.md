@@ -1156,7 +1156,7 @@ under 1.5 MiB each. A CI size check runs on the release build
 `scripts/package.sh arch` packages them, they come to 844 KiB, 618 KiB and
 999 KiB.
 
-The project's own code should stay under 42,500 non-blank lines. That counts
+The project's own code should stay under 42,600 non-blank lines. That counts
 Rust, C++, Python, shell, make, CMake and completions, tests included.
 Patches, fixtures, vendored files and Markdown are excluded.
 `scripts/loc-check.sh` checks it in CI, per part, against the budgets below.
@@ -1193,13 +1193,13 @@ Line budgets per part:
 
 | Part | Budget |
 | --- | --- |
-| hfx-bridge | 17,500 |
+| hfx-bridge | 17,550 |
 | hyperfluxctl | 9,650 |
 | OpenRGB plugin + C++ SDK | 6,000 |
-| hfx-proto | 5,100 |
+| hfx-proto | 5,150 |
 | Python SDK | 600 |
 | scripts and packaging | 2,500 |
-| total | 42,500 |
+| total | 42,600 |
 
 `scripts/loc-check.sh` counts the lines in CI. The run fails when a part
 goes over its budget, or the whole tree goes over the total. The total also

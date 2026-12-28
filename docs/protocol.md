@@ -628,10 +628,12 @@ one, or stops doing either. The bridge builds the commands, so a client
 never sends their bytes. They are the ones Synapse sends to this receiver
 and OpenRazer to Razer's HyperPolling dongle. `08 00:46 1` looks and
 `08 00:41 3` pairs. The first argument is 1 to start or 4 to stop, and a
-pair adds the device's wireless product id, high byte first. Like the
-probes above, they go to the receiver itself. On the HyperFlux V2, looking
-took 10 s and found the Basilisk V3 Pro 35K, and pairing it again took
-4 s. Pairing the keyboard hasn't been tried.
+pair adds the device's wireless product id, high byte first. For a
+keyboard, Synapse sets the transaction id's high bit (`88` in place of
+`08`), and the bridge does the same. Looks on `08` never found the
+keyboard. Like the probes above, they go to the receiver itself. On the
+HyperFlux V2, looking took 10 s and found the Basilisk V3 Pro 35K, and
+pairing it again took 4 s. Pairing the keyboard hasn't been tried.
 
 Params:
 
@@ -639,21 +641,20 @@ Params:
 | --- | --- | --- |
 | `receiver_id` | `ReceiverId` | |
 | `step` | string | `look`, `pair`, `stop` or `unpair` |
-| `product_id` | number, nullable | for `pair` and `unpair`: a tested or checked device's wireless id, such as `205` (00CD) |
+| `product_id` | number, nullable | for `pair` and `unpair`, and optional for `look`: a tested or checked device's wireless id, such as `205` (00CD). A look with a keyboard's id looks for a keyboard, and without an id for a mouse |
 
-`look` and `pair` answer once the receiver says the step has ended. It
-says so in passive reports with id 0x05, where 0x37 is about looking and
-0x36 about pairing. The byte after it is the state: 1 started, 2 ended or
-paired, 3 timed out, 4 stopped. The receiver gives up after 60 s. The
-bridge stops the step itself after 65 s, and when the connection closes.
-Both devices drop for a moment while the receiver looks, so the bridge
-holds both leases (holder `Pairing`) until the step ends. A step won't
-start while a client holds either lease or another step runs on the
-receiver (HFX-106).
+`look` and `pair` answer once the receiver says the step has ended. It says
+so in passive reports with id 0x05, where 0x37 is about looking and 0x36
+about pairing. The byte after it is the state: 1 started, 2 ended or paired,
+3 timed out, 4 stopped. The receiver gives up after 60 s. The bridge stops
+the step itself after 65 s, and when the connection closes. While the
+receiver looks, both devices go away for a moment, so the bridge holds both
+leases (holder `Pairing`) until the step ends. A step won't start while a
+client holds either lease or another step runs on the receiver (HFX-106).
 
-`stop` stops the step that runs on the receiver, or looking if none does,
-and answers once the receiver has. The call waiting for that step gets
-`stopped`.
+`stop` stops the step that runs on the receiver, or looking for a mouse if
+none does, and answers once the receiver has. The call waiting for that step
+gets `stopped`.
 
 `unpair` sends `08 00:42 2` with the device's wireless id, high byte
 first, and answers `done` once the receiver takes it. A paired keyboard

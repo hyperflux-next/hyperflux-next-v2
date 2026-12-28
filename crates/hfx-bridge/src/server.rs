@@ -47,6 +47,8 @@ pub struct PairingRun {
     pub rx: u64,
     /// The device being paired, or None while looking.
     pub pair: Option<u16>,
+    /// The receiver's slot it runs on.
+    pub kind: hfx_proto::devices::Kind,
     /// The command's answer, once its exchange is over.
     pub answer: Option<Option<ReportHex>>,
     pub events: Vec<HexBytes>,

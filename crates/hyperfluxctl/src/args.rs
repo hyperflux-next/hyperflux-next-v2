@@ -21,7 +21,7 @@ Usage:
   hyperfluxctl report [--seconds N] [--output PATH]
   hyperfluxctl support-bundle [--preview] [--output PATH]
   hyperfluxctl probe receiver
-  hyperfluxctl pair look|stop|ID|unpair ID
+  hyperfluxctl pair look [ID]|stop|ID|unpair ID
 
 Every command takes --json and --socket PATH.
 ";
@@ -261,29 +261,24 @@ pub fn parse(args: &[String]) -> Result<Invocation, UsageError> {
             _ => return error("probe takes receiver"),
         },
         "pair" => {
-            let unpair = rest.first().is_some_and(|w| w == "unpair");
-            let what = rest.get(usize::from(unpair)).map_or("", String::as_str);
-            let hex = what.len() == 4 && what.bytes().all(|b| b.is_ascii_hexdigit());
-            let pid = u16::from_str_radix(what, 16).ok().filter(|_| hex);
-            let known = pid.is_some_and(hfx_proto::devices::pairable);
-            let (step, product_id) = match what {
-                "look" if !unpair => (PairingStep::Look, None),
-                "stop" if !unpair => (PairingStep::Stop, None),
-                _ if known => (
-                    if unpair {
-                        PairingStep::Unpair
-                    } else {
-                        PairingStep::Pair
-                    },
-                    pid,
-                ),
+            let known = |w: &str| {
+                let hex = w.len() == 4 && w.bytes().all(|b| b.is_ascii_hexdigit());
+                let pid = u16::from_str_radix(w, 16).ok().filter(|_| hex);
+                pid.filter(|pid| hfx_proto::devices::pairable(*pid))
+            };
+            let words: Vec<&str> = rest.iter().map(String::as_str).collect();
+            let (step, product_id) = match words[..] {
+                ["look"] => (PairingStep::Look, None),
+                ["stop"] => (PairingStep::Stop, None),
+                ["look", w] if known(w).is_some() => (PairingStep::Look, known(w)),
+                ["unpair", w] if known(w).is_some() => (PairingStep::Unpair, known(w)),
+                [w] if known(w).is_some() => (PairingStep::Pair, known(w)),
                 _ => {
                     return error(
-                        "pair takes look, stop, a known device's wireless id (00cd) or unpair and one",
+                        "pair takes look, stop or a known device's wireless id (00cd), or look or unpair and one",
                     );
                 }
             };
-            Options::parse(&rest[1 + usize::from(unpair)..], &[], &[])?;
             Command::Pair { step, product_id }
         }
         "report" => {
@@ -433,7 +428,14 @@ mod tests {
             product_id: Some(0x0296),
         };
         assert_eq!(command("pair unpair 0296"), unpair);
+        let step = PairingStep::Look;
+        let look = Command::Pair {
+            step,
+            product_id: Some(0x0296),
+        };
+        assert_eq!(command("pair look 0296"), look);
         assert!(refused("pair unpair look").starts_with("pair takes"));
+        assert!(refused("pair look 0296 x").starts_with("pair takes"));
         assert!(refused("pair 1234").starts_with("pair takes"));
         assert_eq!(
             command("report --seconds 60"),

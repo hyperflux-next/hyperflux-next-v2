@@ -232,7 +232,7 @@ impl SimReceiver {
                 // Looking, pairing and unpairing take their command. Tests
                 // send the receiver's reports about them.
                 let pairing = [0x41, 0x42, 0x46].contains(&wire[7]);
-                if tx == 0x08 && wire[report::CLASS] == 0 && pairing {
+                if tx & 0x7f == 0x08 && wire[report::CLASS] == 0 && pairing {
                     let mut answer = *wire;
                     answer[report::STATUS] = report::STATUS_SUCCESS;
                     self.pending = Some((Instant::now() + ANSWER_AFTER[0], answer, false));
