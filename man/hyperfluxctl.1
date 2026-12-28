@@ -273,9 +273,8 @@ unpair a device.
 The receiver has a slot for a mouse and one for a keyboard, so a look
 says which it's for.
 Only tested and checked devices can be paired.
-A paired keyboard rejoins the receiver without searching, so a look
-doesn't find it until it's unpaired.
-A mouse lying on the HyperFlux V2 is found anyway.
+Only a device that's awake is found, paired or not: move the mouse first,
+and hold a key down on a keyboard while the receiver looks.
 It waits until the receiver says the step ended, 65 s at most, then prints
 how it ended, the receiver's answer and its reports about the step.
 A look names the device it found and the command that pairs it.
@@ -286,12 +285,9 @@ The devices on the receiver may drop for a moment and come back while it
 looks.
 The device to pair has to be on, near the receiver, with no cable and no
 other receiver.
-Synapse also asks for a key held down on it while it looks and pairs.
 It won't start while an application controls the mouse or the keyboard.
-Tried on the HyperFlux V2: looking found the Basilisk V3 Pro 35K, and
-pairing it again worked.
-The DeathStalker V2 Pro TKL was unpaired, then found by a keyboard look
-with Shift held down, and paired again in 3 s.
+Tried on the HyperFlux V2 with the Basilisk V3 Pro 35K and the
+DeathStalker V2 Pro TKL: a look takes 10 s and pairing 3 to 4 s.
 .TP
 \fBreport\fR [\fB\-\-seconds\fR \fIn\fR] [\fB\-\-output\fR \fIpath\fR]
 Makes one complete device report in a single JSON file, to send with a

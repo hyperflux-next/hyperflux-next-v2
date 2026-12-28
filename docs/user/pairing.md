@@ -20,7 +20,8 @@ It comes back by itself.
 
 ## Pair a mouse
 
-Lay the mouse on the receiver, switch it on and run:
+Lay the mouse on the receiver, switch it on and move it a little: a
+sleeping mouse is not found. Then run:
 
 ```sh
 hyperfluxctl pair look mouse
@@ -38,8 +39,8 @@ Run that command. When it says `paired`, move the mouse and check that
 
 ## Pair a keyboard
 
-The keyboard has to search while the receiver looks. Hold one of its keys
-down the whole time (Shift is a good one, it types nothing).
+Hold one of the keyboard's keys down while the receiver looks. Shift is a
+good one, it types nothing.
 
 ```sh
 hyperfluxctl pair look keyboard
@@ -59,8 +60,8 @@ sleep 15; hyperfluxctl pair look keyboard && hyperfluxctl pair 0296
 You then have 15 seconds to pull the cable, set the switch to 2.4 GHz and
 hold Shift.
 
-A keyboard already paired with this receiver reconnects without searching,
-and a look will not find it. Unpair it first if you want to pair it again.
+On mine that line took 25 seconds. After a look without a pair, a keyboard
+that was connected can stay dark. Press a key and it comes back.
 
 ## Unpair a device
 
@@ -72,7 +73,7 @@ hyperfluxctl pair unpair 0296
 
 The keyboard goes dark and stops typing until you pair it again or plug in
 its cable. To put another mouse or keyboard in a slot, unpair the old one
-first.
+first. I have not tried pairing one into a slot that is taken.
 
 ## If it fails
 
@@ -91,7 +92,8 @@ another terminal.
 ## What has been tried
 
 I have paired two devices this way, the Basilisk V3 Pro 35K and the
-DeathStalker V2 Pro TKL. The keyboard was unpaired first and the mouse was
-not. The checked devices get the same commands with their own id. If you
-pair one of them, please
+DeathStalker V2 Pro TKL. Both could be found and paired again while the
+receiver still had them on its list. The keyboard also came back after
+being unpaired. The checked devices get the same commands with their own
+id. If you pair one of them, please
 [tell me how it went](hardware.md#reporting-a-device).

@@ -633,8 +633,9 @@ keyboard, Synapse sets the transaction id's high bit (`88` in place of
 `08`), and the bridge does the same. Looks on `08` never found the
 keyboard. Like the probes above, they go to the receiver itself. On the
 HyperFlux V2 a look took 10 s. It found the Basilisk V3 Pro 35K, and
-pairing it again took 4 s. Once unpaired, the DeathStalker V2 Pro TKL was
-found on `88` with Shift held down, and paired in 3 s.
+pairing it again took 4 s. The DeathStalker V2 Pro TKL was found on `88`
+with Shift held down and paired in 3 s, both while the receiver still
+listed it and after it was unpaired. A sleeping mouse isn't found.
 
 Params:
 
@@ -650,10 +651,10 @@ so in passive reports with id 0x05, or 0x09 for a keyboard, where 0x37 is
 about looking and 0x36 about pairing. The byte after it is the state: 1
 started, 2 ended or paired, 3 timed out, 4 stopped. The receiver gives up
 after 60 s. The bridge stops the step itself after 65 s (`timed-out` too),
-and when the connection closes. While the receiver looks, both devices go away for a
-moment, so the bridge holds both leases (holder `Pairing`) until the step
-ends. A step won't start while another one runs on the receiver (HFX-113)
-or a client holds either lease (HFX-114).
+and when the connection closes. While the receiver looks, both devices go
+away for a moment, so the bridge holds both leases (holder `Pairing`) until
+the step ends. A step won't start while another one runs on the receiver
+(HFX-113) or a client holds either lease (HFX-114).
 
 `stop` stops the step that runs on the receiver, or looking for a mouse if
 none does, and answers once the receiver has. The call waiting for that step
@@ -661,11 +662,9 @@ gets `stopped`.
 
 `unpair` sends `08 00:42 2` with the device's wireless id, high byte
 first, and answers `done` once the receiver takes it. It stays on `08` for
-a keyboard, as in Synapse. A paired keyboard rejoins the receiver without
-searching, and a look can't find it until it's unpaired. On the HyperFlux
-V2, unpairing the DeathStalker V2 Pro TKL emptied its slot (00:bf read
-`00 ffff`), and the keyboard went dark until it was paired again. The
-same two errors keep it from starting.
+a keyboard, as in Synapse. On the HyperFlux V2, unpairing the DeathStalker
+V2 Pro TKL emptied its slot (00:bf read `00 ffff`), and the keyboard went
+dark until it was paired again. The same two errors keep it from starting.
 
 Result `PairingResult`:
 
@@ -677,9 +676,9 @@ Result `PairingResult`:
 | `code` | string, nullable | HFX-116, HFX-117 or HFX-118 when the step didn't get what was asked for |
 
 After state 2, a 0x37 report counts the devices it found and lists their
-product ids: `09 37 02 01 02 96` is one device, 0296. A count of 0 gives
-`done` with HFX-116. I haven't seen the receiver send one yet. A look that
-times out gets the same code.
+product ids: `09 37 02 01 02 96` is one device, 0296. With nothing to find,
+the HyperFlux V2 sends a count of 0 after the same 10 s, and the step ends
+`done` with HFX-116. A look that times out gets the same code.
 
 `refused` (HFX-118) means the answer's status wasn't 0x02, or no answer
 matched. The bridge sends the stop then anyway. An unknown or read-only

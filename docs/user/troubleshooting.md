@@ -260,14 +260,14 @@ Devices marked listed can only be paired in Synapse for now.
 
 The receiver looked, and no mouse (or keyboard) answered. Check these:
 
+- the device was awake: a sleeping mouse isn't found, even on the
+  receiver, so move it right before you look
+- for a keyboard, a key was held down for the whole look
 - the switch is on 2.4 GHz, not off and not on Bluetooth
 - the cable is out, and so is the device's own dongle
 - the device is on the receiver or right next to it
-- for a keyboard, a key was held down for the whole look
 
-A keyboard that is still paired with this receiver is never found. If
-`hyperfluxctl devices` lists it, unpair it first. [Pairing](pairing.md) has
-the steps.
+[Pairing](pairing.md) has the steps.
 
 ### HFX-117
 
@@ -567,8 +567,8 @@ Reboot first. If Doctor still reports it afterwards, reinstall
 `hyperflux-next-v2-openrazer-driver-dkms` (see [HFX-402](#hfx-402)).
 
 When Doctor says an older copy is loaded, you can also swap it without a
-reboot. Close OpenRGB and Polychromatic (its tray icon too), then stop what
-uses the drivers, load the new ones and start everything again:
+reboot. Close OpenRGB and Polychromatic, then stop what uses the drivers,
+load the new ones and start everything again. It takes a second or two:
 
 ```sh
 systemctl --user stop openrazer-daemon.service
