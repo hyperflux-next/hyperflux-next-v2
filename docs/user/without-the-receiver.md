@@ -9,7 +9,7 @@ and none of our other packages.
 | Device | Settings | On its cable | On its own dongle |
 | --- | --- | --- | --- |
 | Basilisk V3 Pro 35K | tracking distance, charge limit, Smart Dimming, scroll speed and acceleration | tested | not tested |
-| DeathStalker V2 Pro TKL | idle dimming, power saving | not tested | not tested |
+| DeathStalker V2 Pro TKL | idle dimming, power saving | tested | not tested |
 
 Install OpenRazer first, from your distribution or openrazer.github.io. Then
 add our repository as in step 1 of the guide for
@@ -23,6 +23,9 @@ sudo apt install hyperflux-next-v2-settings     # Ubuntu, Debian
 sudo dnf install hyperflux-next-v2-settings     # Fedora
 sudo zypper install hyperflux-next-v2-settings  # openSUSE
 ```
+
+On a cable the DeathStalker's switch has to be off. On 2.4 GHz it stays with
+its receiver or dongle.
 
 You have to be in the group OpenRazer asks for (`openrazer` on Arch,
 `plugdev` elsewhere). If OpenRazer works for you, you already are.
