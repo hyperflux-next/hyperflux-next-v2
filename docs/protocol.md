@@ -741,10 +741,10 @@ the same in every profile. A profile can be switched on the mouse itself,
 and no revision says so.
 
 A read that gets busy or no answer is sent again after 50 ms, three times in
-all. A write goes out once. A call takes about 25 ms on the simulated 35K,
-and 200 ms more with `charge-limit` in `set`, which the mouse needs before
-it can be read. Once started, a change is finished even if the connection
-closes.
+all. A write goes out once. On the receiver the 35K takes 0.1 s to read all
+its settings, and the DeathStalker 0.02 s. A change adds up to 0.05 s, and
+`charge-limit` 0.4 s, because the mouse needs a moment before it can be read.
+Once started, a change is finished even if the connection closes.
 
 Before anything is sent, a value out of range gets HFX-103, and a device or
 setting `extras` doesn't name HFX-108. A device that sleeps or can't be

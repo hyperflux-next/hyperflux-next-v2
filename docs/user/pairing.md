@@ -94,7 +94,7 @@ another terminal.
 
 I have paired two devices this way, the Basilisk V3 Pro 35K and the
 DeathStalker V2 Pro TKL. Both could be found and paired again while the
-receiver still had them on its list. The keyboard also came back after
+receiver still had them on its list. Both also came back after
 being unpaired. The checked devices get the same commands with their own
 id. If you pair one of them, please
 [tell me how it went](hardware.md#reporting-a-device).
