@@ -17,6 +17,10 @@ _hyperfluxctl() {
         --device | --delay-us | --retry-us | --iterations | --seconds | --threshold-ms)
             return
             ;;
+        look)
+            COMPREPLY=($(compgen -W 'mouse keyboard' -- "$cur"))
+            return
+            ;;
     esac
 
     local command='' word

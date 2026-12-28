@@ -642,7 +642,8 @@ Params:
 | --- | --- | --- |
 | `receiver_id` | `ReceiverId` | |
 | `step` | string | `look`, `pair`, `stop` or `unpair` |
-| `product_id` | number, nullable | for `pair` and `unpair`, and optional for `look`: a tested or checked device's wireless id, such as `205` (00CD). A look with a keyboard's id looks for a keyboard, and without an id for a mouse |
+| `product_id` | number, nullable | for `pair` and `unpair`: a tested or checked device's wireless id, such as `205` (00CD) |
+| `kind` | string, optional | for `look`, and only there: `mouse` or `keyboard`. The receiver has a slot for each |
 
 `look` and `pair` answer once the receiver says the step has ended. It says
 so in passive reports with id 0x05, or 0x09 for a keyboard, where 0x37 is

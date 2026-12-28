@@ -11,7 +11,7 @@
 
 use crate::{Context, EXIT_ATTENTION, EXIT_OK, Failure, bridge, print_json};
 use hfx_proto::devices::{PAIRING_LIMIT_MS, RECEIVER_PROBES};
-use hfx_proto::messages::{Pairing, PairingEnd, PairingResult, PairingStep};
+use hfx_proto::messages::{DeviceKind, Pairing, PairingEnd, PairingResult, PairingStep};
 use hfx_proto::negotiation::{FEATURE_PAIRING, FEATURE_PROBE_RECEIVER};
 use hfx_proto::rpc::Call;
 use serde_json::json;
@@ -63,8 +63,7 @@ pub fn pair(
     ctx: &mut Context<'_>,
     socket: Option<&Path>,
     json: bool,
-    step: PairingStep,
-    product_id: Option<u16>,
+    (step, product_id, kind): (PairingStep, Option<u16>, Option<DeviceKind>),
 ) -> Result<i32, Failure> {
     let mut client = bridge::connect(socket, &[FEATURE_PAIRING])?;
     let snapshot = client
@@ -85,6 +84,7 @@ pub fn pair(
         receiver_id: receiver.clone(),
         step,
         product_id,
+        kind,
     };
     // Past the bridge's own limit, after which it answers.
     let wait = Duration::from_millis(PAIRING_LIMIT_MS + 5_000);

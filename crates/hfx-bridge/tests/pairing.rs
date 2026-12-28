@@ -11,7 +11,9 @@ use hfx_proto::client::{Client, ClientError};
 use hfx_proto::devices::{Kind, pairing_command, unpair_command};
 use hfx_proto::framing::{read_frame, write_frame};
 use hfx_proto::ids::LeaseDurationMs;
-use hfx_proto::messages::{Lane, LeaseOutcome, Pairing, PairingEnd, PairingResult, PairingStep};
+use hfx_proto::messages::{
+    DeviceKind, Lane, LeaseOutcome, Pairing, PairingEnd, PairingResult, PairingStep,
+};
 use hfx_proto::report::{self, Report};
 use hfx_proto::rpc::Call;
 use serde_json::json;
@@ -27,12 +29,24 @@ fn client(h: &Harness) -> Client {
     c
 }
 
-fn ask(c: &mut Client, step: PairingStep, pid: Option<u16>) -> Result<PairingResult, ClientError> {
+type Answer = Result<PairingResult, ClientError>;
+
+fn ask(c: &mut Client, step: PairingStep, pid: Option<u16>) -> Answer {
+    call(c, step, pid, None)
+}
+
+fn look_for(c: &mut Client, kind: DeviceKind) -> Answer {
+    call(c, PairingStep::Look, None, Some(kind))
+}
+
+fn call(c: &mut Client, step: PairingStep, pid: Option<u16>, kind: Option<DeviceKind>) -> Answer {
     let receiver_id = c.snapshot().unwrap().receivers[0].receiver_id.clone();
+    let product_id = pid;
     let params = Pairing {
         receiver_id,
         step,
-        product_id: pid,
+        product_id,
+        kind,
     };
     c.call(Call::Pairing(params), Duration::from_secs(5))
 }
@@ -61,7 +75,7 @@ fn look_and_pair() {
     // A keyboard's look goes to the keyboard's slot.
     let look = pairing_command(true, Kind::Keyboard, None);
     let sent = answer_later(&h.sim, look, &[0x09, 0x37, 0x02, 0x01, 0x02, 0x96]);
-    let result = ask(&mut c, PairingStep::Look, Some(0x0296)).unwrap();
+    let result = look_for(&mut c, DeviceKind::Keyboard).unwrap();
     sent.join().unwrap();
     assert_eq!(result.end, PairingEnd::Done);
     assert_eq!(result.answer.unwrap().bytes()[0], report::STATUS_SUCCESS);
@@ -104,7 +118,7 @@ fn stops() {
     assert_eq!(commands(&h.sim), wanted);
 
     // So does the bridge's limit, and a client that goes.
-    let result = ask(&mut c, PairingStep::Look, None).unwrap();
+    let result = look_for(&mut c, DeviceKind::Mouse).unwrap();
     assert_eq!(result.end, PairingEnd::Stopped);
     let receiver_id = c.snapshot().unwrap().receivers[0].receiver_id.clone();
     let mut gone = UnixStream::connect(&h.socket).unwrap();
@@ -116,7 +130,7 @@ fn stops() {
         .as_object_mut()
         .unwrap()
         .extend(features.as_object().unwrap().clone());
-    let params = json!({"receiver_id": receiver_id, "step": "look", "product_id": null});
+    let params = json!({"receiver_id": receiver_id, "step": "look", "kind": "mouse"});
     for (id, method, params) in [("1", "hello", hello), ("2", "pairing", params)] {
         let request = json!({"id": id, "method": method, "params": params});
         write_frame(&mut gone, request.to_string().as_bytes()).unwrap();
@@ -136,12 +150,18 @@ fn refused() {
     // Not while an app holds a device.
     let keyboard = token(&mut c, Lane::Keyboard);
     let lease = common::lease(&mut c, &keyboard);
-    let error = ask(&mut c, PairingStep::Look, None).unwrap_err();
+    let error = look_for(&mut c, DeviceKind::Mouse).unwrap_err();
     assert_eq!(error.code(), Some("HFX-106"));
     c.release_lease(&lease).unwrap();
-    // Not a device the list lacks, and not without one.
-    for pid in [Some(0x1234), None] {
-        let error = ask(&mut c, PairingStep::Pair, pid).unwrap_err();
+    // Not a device the list lacks, or none, and a look wants a kind alone.
+    let (pair, look) = (PairingStep::Pair, PairingStep::Look);
+    for (step, pid) in [
+        (pair, Some(0x1234)),
+        (pair, None),
+        (look, None),
+        (look, Some(0x0296)),
+    ] {
+        let error = ask(&mut c, step, pid).unwrap_err();
         assert_eq!(error.code(), Some("HFX-103"));
     }
     assert!(commands(&h.sim).is_empty());
@@ -149,7 +169,7 @@ fn refused() {
     let mut other = h.client(&["pairing", "native-routes"]);
     let token = token(&mut other, Lane::Pointer);
     let sim = h.sim.clone();
-    let looking = thread::spawn(move || ask(&mut c, PairingStep::Look, None).unwrap());
+    let looking = thread::spawn(move || look_for(&mut c, DeviceKind::Mouse).unwrap());
     wait_for(5, || commands(&sim).len() == 1);
     let busy = other.acquire_lease(&token, LeaseDurationMs::new(30_000).unwrap());
     let busy = busy.unwrap();

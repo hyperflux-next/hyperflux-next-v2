@@ -219,9 +219,11 @@ pub fn run(args: &[String], ctx: &mut Context<'_>) -> Result<i32, Failure> {
         }
         args::Command::StallCheck(options) => stall::run(ctx, socket, json, &options, &stop_flag()),
         args::Command::ProbeReceiver => probe::run(ctx, socket, json),
-        args::Command::Pair { step, product_id } => {
-            probe::pair(ctx, socket, json, step, product_id)
-        }
+        args::Command::Pair {
+            step,
+            product_id,
+            kind,
+        } => probe::pair(ctx, socket, json, (step, product_id, kind)),
         args::Command::Report { seconds, output } => {
             report::run(ctx, socket, json, seconds, output.as_deref(), &stop_flag())
         }

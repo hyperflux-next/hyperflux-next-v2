@@ -264,16 +264,15 @@ bytes, or
 and the first 22 bytes of the pairing inventory.
 The bridge asks 00:bf on 0x08 and 0x3f itself, to name the devices.
 .TP
-\fBpair\fR \fBlook\fR [\fIid\fR]|\fBstop\fR|\fIid\fR|\fBunpair\fR \fIid\fR
-Has the receiver look for devices to pair, pair the device with the
-wireless product id
+\fBpair\fR \fBlook mouse\fR|\fBlook keyboard\fR|\fIid\fR|\fBstop\fR|\fBunpair\fR \fIid\fR
+Has the receiver look for a mouse or a keyboard to pair, pair the device
+with the wireless product id
 .I id
 (four hex digits, such as 00cd for the Basilisk V3 Pro 35K), stop, or
 unpair a device.
+The receiver has a slot for a mouse and one for a keyboard, so a look
+says which it's for.
 Only tested and checked devices can be paired.
-A look with a keyboard's id, such as
-.BR "pair look 0296" ,
-looks for a keyboard, and without one for a mouse.
 A paired keyboard rejoins the receiver without searching, so a look
 doesn't find it until it's unpaired.
 A mouse lying on the HyperFlux V2 is found anyway.
@@ -288,8 +287,7 @@ Synapse also asks for a key held down on it while it looks and pairs.
 It won't start while an application controls the mouse or the keyboard.
 Tried on the HyperFlux V2: looking found the Basilisk V3 Pro 35K, and
 pairing it again worked.
-The DeathStalker V2 Pro TKL was unpaired, then found by
-.B pair look 0296
+The DeathStalker V2 Pro TKL was unpaired, then found by a keyboard look
 with Shift held down, and paired again in 3 s.
 .TP
 \fBreport\fR [\fB\-\-seconds\fR \fIn\fR] [\fB\-\-output\fR \fIpath\fR]

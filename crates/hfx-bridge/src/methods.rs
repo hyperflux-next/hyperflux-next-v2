@@ -17,10 +17,10 @@ use hfx_proto::ids::{
 };
 use hfx_proto::messages::{
     AcquireLease, Bench, BenchOutcome, BenchQuery, BenchResult, BenchSample, Capture, CaptureKind,
-    CaptureLane, CaptureResult, CaptureSource, Empty, Hello, Inventory, Lane, LeaseOutcome,
-    LeaseRenewed, LeaseResult, MAX_PAIRING_EVENTS, Pairing, PairingEnd, PairingResult, PairingStep,
-    ProbeReceiver, ReceiverProbe, ReleaseLease, RenewLease, RouteList, Snapshot, Transact,
-    TransactOutcome, TransactResult, WaitParams, WaitResult, Welcome,
+    CaptureLane, CaptureResult, CaptureSource, DeviceKind, Empty, Hello, Inventory, Lane,
+    LeaseOutcome, LeaseRenewed, LeaseResult, MAX_PAIRING_EVENTS, Pairing, PairingEnd,
+    PairingResult, PairingStep, ProbeReceiver, ReceiverProbe, ReleaseLease, RenewLease, RouteList,
+    Snapshot, Transact, TransactOutcome, TransactResult, WaitParams, WaitResult, Welcome,
 };
 use hfx_proto::negotiation::{FEATURE_BENCH_INTERVAL, negotiate};
 use hfx_proto::report::{self, Report};
@@ -736,12 +736,16 @@ impl Bridge {
         let held = LANES.map(|l| matches!(holder(l), Some(Holder::Client { .. })));
         let busy = held.contains(&true) || running.is_some();
         let pid = params.product_id.filter(|pid| devices::pairable(*pid));
-        let kind = devices::pairing_kind(pid);
-        let pair = match (params.step, params.product_id) {
-            (PairingStep::Look, None) => None,
-            (PairingStep::Look, Some(_)) if pid.is_some() => None,
-            (PairingStep::Pair, Some(_)) if pid.is_some() => pid,
-            (PairingStep::Stop, None) => {
+        let looks = match params.kind {
+            Some(DeviceKind::Mouse) => Some(Kind::Mouse),
+            Some(DeviceKind::Keyboard) => Some(Kind::Keyboard),
+            _ => None,
+        };
+        let kind = looks.unwrap_or(devices::pairing_kind(pid));
+        let pair = match (params.step, params.product_id, params.kind) {
+            (PairingStep::Look, None, Some(_)) if looks.is_some() => None,
+            (PairingStep::Pair, Some(_), None) if pid.is_some() => pid,
+            (PairingStep::Stop, None, None) => {
                 // With nothing running, looking for a mouse is stopped, as
                 // Synapse's cancel does.
                 let run = running.map_or((Kind::Mouse, None), |(_, k, pair)| (k, pair));
@@ -756,7 +760,7 @@ impl Bridge {
                 }
                 return;
             }
-            (PairingStep::Unpair, Some(pid)) if devices::pairable(pid) && !busy => {
+            (PairingStep::Unpair, Some(pid), None) if devices::pairable(pid) && !busy => {
                 let asker = Origin::PairingStop(Some((conn.id, id.clone(), PairingEnd::Done)));
                 let request = devices::unpair_command(pid);
                 let wait = crate::wire::FIRST_GET_DELAY_US;
@@ -770,7 +774,7 @@ impl Bridge {
                 self.pairing_log(rx, &format!("unpair 1532:{pid:04x}"));
                 return;
             }
-            (PairingStep::Unpair, Some(pid)) if devices::pairable(pid) => {
+            (PairingStep::Unpair, Some(pid), None) if devices::pairable(pid) => {
                 return error(conn, &id, ErrorCode::Busy);
             }
             _ => return error(conn, &id, ErrorCode::InvalidRequest),

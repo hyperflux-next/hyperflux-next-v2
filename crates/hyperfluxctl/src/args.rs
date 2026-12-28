@@ -3,7 +3,7 @@
 //! Command line parsing. Everything is checked before anything is probed or
 //! connected. A typo never costs a bridge round trip.
 
-use hfx_proto::messages::{BenchQuery, PairingStep};
+use hfx_proto::messages::{BenchQuery, DeviceKind, PairingStep};
 use std::path::PathBuf;
 
 pub const USAGE: &str = "\
@@ -21,7 +21,7 @@ Usage:
   hyperfluxctl report [--seconds N] [--output PATH]
   hyperfluxctl support-bundle [--preview] [--output PATH]
   hyperfluxctl probe receiver
-  hyperfluxctl pair look [ID]|stop|ID|unpair ID
+  hyperfluxctl pair look mouse|keyboard, pair ID|stop|unpair ID
 
 Every command takes --json and --socket PATH.
 ";
@@ -80,6 +80,7 @@ pub enum Command {
     Pair {
         step: PairingStep,
         product_id: Option<u16>,
+        kind: Option<DeviceKind>,
     },
     Report {
         seconds: u32,
@@ -267,19 +268,23 @@ pub fn parse(args: &[String]) -> Result<Invocation, UsageError> {
                 pid.filter(|pid| hfx_proto::devices::pairable(*pid))
             };
             let words: Vec<&str> = rest.iter().map(String::as_str).collect();
-            let (step, product_id) = match words[..] {
-                ["look"] => (PairingStep::Look, None),
-                ["stop"] => (PairingStep::Stop, None),
-                ["look", w] if known(w).is_some() => (PairingStep::Look, known(w)),
-                ["unpair", w] if known(w).is_some() => (PairingStep::Unpair, known(w)),
-                [w] if known(w).is_some() => (PairingStep::Pair, known(w)),
+            let (step, product_id, kind) = match words[..] {
+                ["look", "mouse"] => (PairingStep::Look, None, Some(DeviceKind::Mouse)),
+                ["look", "keyboard"] => (PairingStep::Look, None, Some(DeviceKind::Keyboard)),
+                ["stop"] => (PairingStep::Stop, None, None),
+                ["unpair", w] if known(w).is_some() => (PairingStep::Unpair, known(w), None),
+                [w] if known(w).is_some() => (PairingStep::Pair, known(w), None),
                 _ => {
                     return error(
-                        "pair takes look, stop or a known device's wireless id (00cd), or look or unpair and one",
+                        "pair takes look mouse, look keyboard, stop, a known device's wireless id (00cd) or unpair and one",
                     );
                 }
             };
-            Command::Pair { step, product_id }
+            Command::Pair {
+                step,
+                product_id,
+                kind,
+            }
         }
         "report" => {
             let options = Options::parse(rest, &[], &["--seconds", "--output"])?;
@@ -420,22 +425,26 @@ mod tests {
         let pair = Command::Pair {
             step,
             product_id: Some(0x00cd),
+            kind: None,
         };
         assert_eq!(command("pair 00CD"), pair);
         let step = PairingStep::Unpair;
         let unpair = Command::Pair {
             step,
             product_id: Some(0x0296),
+            kind: None,
         };
         assert_eq!(command("pair unpair 0296"), unpair);
         let step = PairingStep::Look;
         let look = Command::Pair {
             step,
-            product_id: Some(0x0296),
+            product_id: None,
+            kind: Some(DeviceKind::Keyboard),
         };
-        assert_eq!(command("pair look 0296"), look);
+        assert_eq!(command("pair look keyboard"), look);
+        assert!(refused("pair look").starts_with("pair takes"));
+        assert!(refused("pair look 0296").starts_with("pair takes"));
         assert!(refused("pair unpair look").starts_with("pair takes"));
-        assert!(refused("pair look 0296 x").starts_with("pair takes"));
         assert!(refused("pair 1234").starts_with("pair takes"));
         assert_eq!(
             command("report --seconds 60"),

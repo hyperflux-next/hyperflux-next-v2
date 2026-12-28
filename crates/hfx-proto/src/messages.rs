@@ -548,6 +548,9 @@ pub struct Pairing {
     /// The wireless product id, for `pair` and `unpair`.
     #[serde(default)]
     pub product_id: Option<u16>,
+    /// For `look`: a mouse or a keyboard. They have a slot each.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<DeviceKind>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
