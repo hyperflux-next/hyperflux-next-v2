@@ -22,19 +22,19 @@ use hfx_proto::messages::{
     PairingResult, PairingStep, ProbeReceiver, ReceiverProbe, ReleaseLease, RenewLease, RouteList,
     Snapshot, Transact, TransactOutcome, TransactResult, WaitParams, WaitResult, Welcome,
 };
-use hfx_proto::negotiation::{FEATURE_BENCH_INTERVAL, negotiate};
+use hfx_proto::negotiation::{FEATURE_BENCH_INTERVAL, FEATURE_SETTINGS, negotiate};
 use hfx_proto::report::{self, Report};
 use hfx_proto::rpc::{Call, decode_request, encode_error, encode_result};
 use serde::Serialize;
 
-fn reply<T: Serialize>(conn: &mut Conn, id: &RequestId, result: &T) {
+pub(crate) fn reply<T: Serialize>(conn: &mut Conn, id: &RequestId, result: &T) {
     match encode_result(id, result) {
         Ok(bytes) => conn.send(&bytes),
         Err(_) => error(conn, id, ErrorCode::Internal),
     }
 }
 
-fn error(conn: &mut Conn, id: &RequestId, code: ErrorCode) {
+pub(crate) fn error(conn: &mut Conn, id: &RequestId, code: ErrorCode) {
     error_with(conn, id, code, None);
 }
 
@@ -152,7 +152,10 @@ impl Bridge {
             return error(conn, &id, ErrorCode::FeatureUnavailable);
         }
         match call {
-            Call::Snapshot => self.snapshot(conn, &id),
+            Call::Snapshot => {
+                let extras = enabled(FEATURE_SETTINGS);
+                self.snapshot(conn, &id, extras);
+            }
             Call::Wait(params) => self.wait(conn, id, &params),
             Call::ListRoutes => {
                 self.settle();
@@ -170,6 +173,7 @@ impl Bridge {
             Call::Capture(params) => self.capture_request(conn, id, &params),
             Call::ProbeReceiver(params) => self.probe_receiver(conn, id, &params),
             Call::Pairing(params) => self.pairing(conn, id, &params),
+            Call::Settings(params) => self.settings(conn, id, &params),
             Call::Hello(_) | Call::Unknown(_) => error(conn, &id, ErrorCode::FeatureUnavailable),
         }
     }
@@ -204,13 +208,19 @@ impl Bridge {
         conn.session = Some(Session { hello, welcome });
     }
 
-    fn snapshot(&mut self, conn: &mut Conn, id: &RequestId) {
+    fn snapshot(&mut self, conn: &mut Conn, id: &RequestId, extras: bool) {
         self.settle();
+        let mut receivers = self.receiver_infos(true);
+        // A client that didn't ask for the feature may not know the field.
+        for d in receivers.iter_mut().flat_map(|r| &mut r.devices) {
+            let entry = devices::device(d.product_id).filter(|_| extras);
+            d.extras = entry.and_then(devices::Device::extras);
+        }
         let snapshot = Snapshot {
             revision: seq(self.state_rev),
             now_ms: ms(self.now),
             transport: self.transport.kind(),
-            receivers: self.receiver_infos(true),
+            receivers,
         };
         reply(conn, id, &snapshot);
     }
@@ -711,7 +721,7 @@ impl Bridge {
 
     /// The connection whose look or pair runs on the receiver, what stops
     /// it and what it pairs.
-    fn pairing_on(&self, rx: u64) -> Option<(u64, Report, Option<u16>)> {
+    pub(crate) fn pairing_on(&self, rx: u64) -> Option<(u64, Report, Option<u16>)> {
         self.conns.values().find_map(|c| match &c.parked {
             Some(Parked::Pairing(run)) if run.rx == rx => Some((c.id, run.stop, run.pair)),
             _ => None,

@@ -10,8 +10,8 @@ use hfx_bridge::uhid::{self, Written};
 use hfx_proto::client::Client;
 use hfx_proto::devices::Command;
 use hfx_proto::messages::{
-    Charge, DeviceInfo, Lane, OpenRazerState, Pairing, PairingResult, PairingStep, Slot, Snapshot,
-    TransactOutcome,
+    Charge, DeviceInfo, Lane, Level, OpenRazerState, Pairing, PairingResult, PairingStep,
+    SettingValues, Settings, SettingsResult, Slot, Snapshot, TransactOutcome,
 };
 use hfx_proto::openrazer::{DESCRIPTOR, Uncertainty, envelope, parse_envelope};
 use hfx_proto::report::{self, Report};
@@ -927,4 +927,45 @@ fn requests_wait_for_battery_query() {
     assert!(battery_queries() > before, "the bridge never asked");
     let turned_away = answers.iter().filter(|a| a[0] != 2).count();
     assert_eq!(turned_away, 0);
+}
+
+#[test]
+fn settings_between_frames() {
+    // OpenRazer draws on the mouse without a pause while an app changes a
+    // setting. No row is turned away.
+    let rig = Rig::new();
+    let mouse = rig.device(0x00cd);
+    let mut c = rig.h.client(&["settings"]);
+    let on = |s: &Snapshot| common::device(s, 0, Lane::Pointer).is_some_and(|d| d.controllable);
+    let receiver_id = common::until(&mut c, 5, on).receivers[0]
+        .receiver_id
+        .clone();
+    let app = std::thread::spawn(move || {
+        [Level::High, Level::Low, Level::High].map(|level| {
+            let set = SettingValues {
+                reel_speed: Some(level),
+                ..SettingValues::default()
+            };
+            let params = Settings {
+                receiver_id: receiver_id.clone(),
+                product_id: 0x00cd,
+                profile: None,
+                set: Some(set),
+            };
+            let result = c.call::<SettingsResult>(Call::Settings(params), Duration::from_secs(5));
+            result.unwrap().settings.reel_speed == Some(level)
+        })
+    });
+    let mut rows = 0;
+    for id in (10..).step_by(2) {
+        let done = app.is_finished();
+        let row = report::build(0x1f, 0x0f, 0x03, &[id as u8; 44]);
+        assert_eq!(mouse.query(id, &row)[0], 2, "row {rows}");
+        rows += 1;
+        if done {
+            break;
+        }
+    }
+    assert_eq!(app.join().unwrap(), [true; 3]);
+    assert!(rows > 10, "{rows}");
 }

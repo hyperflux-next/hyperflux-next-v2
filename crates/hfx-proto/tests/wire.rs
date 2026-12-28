@@ -6,7 +6,7 @@
 use hfx_proto::ids::RequestId;
 use hfx_proto::messages::{
     BenchResult, CaptureResult, Empty, LeaseRenewed, LeaseResult, PairingResult, ReceiverProbe,
-    RouteList, Snapshot, TransactResult, WaitResult, Welcome,
+    RouteList, SettingsResult, Snapshot, TransactResult, WaitResult, Welcome,
 };
 use hfx_proto::rpc::{
     Call, Reply, Validate, decode_reply, decode_request, encode_error, encode_request,
@@ -66,6 +66,7 @@ fn requests_round_trip() {
         "capture-request",
         "probe-receiver-request",
         "pairing-request",
+        "settings-request",
     ] {
         let bytes = fixture(name);
         let request = decode_request(&bytes).unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -103,6 +104,7 @@ fn replies_round_trip() {
     round_trip_reply::<CaptureResult>("capture-reply");
     round_trip_reply::<ReceiverProbe>("probe-receiver-reply");
     round_trip_reply::<PairingResult>("pairing-reply");
+    round_trip_reply::<SettingsResult>("settings-reply");
     round_trip_reply::<Empty>("error-feature-reply");
 }
 

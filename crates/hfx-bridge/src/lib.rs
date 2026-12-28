@@ -22,6 +22,7 @@ pub mod platform;
 pub mod poll;
 pub mod proxy;
 pub mod server;
+mod settings;
 pub mod sim;
 pub mod state;
 pub mod sysfs;

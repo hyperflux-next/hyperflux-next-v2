@@ -427,6 +427,10 @@ sends first (section 4). The bridge refuses anything else before it reaches
 the receiver, whoever sends it, its own OpenRazer routes included
 (`hfx_proto::devices::check_command`).
 
+A device's `extras` (`docs/protocol.md`, "snapshot") have no field of their
+own. `Device::extras` goes by the writes in the command list, so a setting
+is offered on a new model once its commands are in.
+
 Each device has a `tier` (`tested`, `checked` or `listed`) and a
 `[device.sources]` table naming where the entry comes from. Two tests
 compare the entries with the pinned sources:
@@ -956,6 +960,17 @@ exception. It holds both of a receiver's devices while a look or pair runs,
 and takes them over from the other internal holders, though not from a
 client.
 
+### Settings
+
+A `settings` call (`settings.rs`) is a row of commands, and takes no lease.
+Each goes into the receiver's queue once the one before it is answered,
+which leaves room for a frame in between. Waits, 50 ms before a read is
+repeated and 200 ms before a new charge limit is read, are the event loop's
+and not the worker's, so the other device doesn't notice them. The call
+isn't tied to its connection: Synapse sends three commands for a pair of
+tracking heights, and stopping after two would leave the mouse with the old
+ones.
+
 ### Bench
 
 Each measured query follows a device mode query (00/84), sent with the
@@ -1161,7 +1176,7 @@ under 1.5 MiB each. A CI size check runs on the release build
 `scripts/package.sh arch` packages them, they come to 844 KiB, 618 KiB and
 999 KiB.
 
-The project's own code should stay under 43,000 non-blank lines. That counts
+The project's own code should stay under 44,500 non-blank lines. That counts
 Rust, C++, Python, shell, make, CMake and completions, tests included.
 Patches, fixtures, vendored files and Markdown are excluded.
 `scripts/loc-check.sh` checks it in CI, per part, against the budgets below.
@@ -1198,13 +1213,13 @@ Line budgets per part:
 
 | Part | Budget |
 | --- | --- |
-| hfx-bridge | 17,700 |
+| hfx-bridge | 18,700 |
 | hyperfluxctl | 9,800 |
 | OpenRGB plugin + C++ SDK | 6,000 |
-| hfx-proto | 5,250 |
+| hfx-proto | 5,400 |
 | Python SDK | 600 |
 | scripts and packaging | 2,500 |
-| total | 43,000 |
+| total | 44,500 |
 
 `scripts/loc-check.sh` counts the lines in CI. The run fails when a part
 goes over its budget, or the whole tree goes over the total. The total also

@@ -9,7 +9,7 @@
 //! per line, hex ids as `0x....`, commands as `cmd(0x.., 0x.., &[..])` or
 //! the name of a shared `&[Command]` list).
 
-use crate::messages::{DeviceKind, Lane, Support};
+use crate::messages::{DeviceKind, Extras, Lane, Setting, Support};
 use crate::report::{self, Report};
 
 pub struct Receiver {
@@ -1246,7 +1246,38 @@ impl Device {
     pub fn qualified(&self) -> bool {
         self.tier != Tier::Listed && !self.commands.is_empty()
     }
+
+    /// What it can do besides what OpenRazer has, going by the writes in
+    /// its list. A new model needs nothing but its commands.
+    #[must_use]
+    pub fn extras(&self) -> Option<Extras> {
+        let has = |class, id| self.commands.iter().any(|c| (c.class, c.id) == (class, id));
+        let mut settings = SETTINGS.to_vec();
+        settings.retain(|(_, class, id)| has(*class, *id));
+        let extras = Extras {
+            settings: settings.into_iter().map(|(s, ..)| s).collect(),
+            buttons: has(0x02, 0x0c) || has(0x02, 0x0d),
+            macros: has(0x06, 0x09),
+            profiles: if has(0x05, 0x02) { PROFILES } else { 0 },
+        };
+        let any = !extras.settings.is_empty() || extras.buttons || extras.macros;
+        any.then_some(extras)
+    }
 }
+
+/// The settings, and the write each one can't do without.
+const SETTINGS: [(Setting, u8, u8); 7] = [
+    (Setting::IdleDimming, 0x07, 0x0b),
+    (Setting::PowerSaving, 0x07, 0x08),
+    (Setting::SmartDimming, 0x07, 0x13),
+    (Setting::ReelSpeed, 0x02, 0x23),
+    (Setting::Acceleration, 0x02, 0x22),
+    (Setting::ChargeLimit, 0x07, 0x12),
+    (Setting::Tracking, 0x0b, 0x0b),
+];
+
+/// The most profiles a device keeps. The 35K says 5 (05:8a).
+pub const PROFILES: u8 = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CommandRefusal {
@@ -1307,7 +1338,7 @@ pub fn check_command(device: &Device, report: &Report) -> Result<(), CommandRefu
         if let [slot, control, layer, _, len, data @ ..] = args {
             let used = usize::from(*len);
             let fits = used <= 5 && data[used..].iter().all(|b| *b == 0);
-            if *slot > 5 || *control == 0 || *layer > 1 || !fits {
+            if *slot > PROFILES || *control == 0 || *layer > 1 || !fits {
                 return Err(CommandRefusal::Assignment);
             }
         }
@@ -1466,6 +1497,28 @@ mod tests {
             assert_eq!(check_command(other, &smart_dimming), refused, "{pid:04x}");
             assert_eq!(check_command(other, &two_heights), refused, "{pid:04x}");
             assert_eq!(check_command(other, &charge_limit), refused, "{pid:04x}");
+        }
+    }
+
+    #[test]
+    fn extras_on_the_tested_pair_only() {
+        use Setting::*;
+        for d in DEVICES {
+            let settings = match d.product_id {
+                0x00cd => vec![SmartDimming, ReelSpeed, Acceleration, ChargeLimit, Tracking],
+                0x0296 => vec![IdleDimming, PowerSaving],
+                _ => {
+                    assert_eq!(d.extras(), None, "{}", d.name);
+                    continue;
+                }
+            };
+            let extras = Extras {
+                settings,
+                buttons: true,
+                macros: true,
+                profiles: if d.product_id == 0x00cd { 5 } else { 0 },
+            };
+            assert_eq!(d.extras(), Some(extras), "{}", d.name);
         }
     }
 

@@ -196,7 +196,8 @@ Close the other lighting app and try again.
 ### HFX-106
 
 Too many connections or holds were open at once, and the bridge did not
-start the operation. Wait a moment and try again. If you see this a lot,
+start the operation. Or two apps wanted the same device's settings at the
+same time. Wait a moment and try again. If you see this a lot,
 close the apps you are not using.
 
 ### HFX-107
@@ -207,7 +208,7 @@ get the new handle by themselves. If one doesn't, refresh or restart it.
 ### HFX-108
 
 Either HyperFlux Next V2 does not know the device, or the device does not
-support the query the app sent. `hyperfluxctl devices` shows what each
+support the query or setting the app asked for. `hyperfluxctl devices` shows what each
 device supports. The [hardware list](hardware.md) has the devices
 HyperFlux Next V2 can control.
 
@@ -215,6 +216,7 @@ HyperFlux Next V2 can control.
 
 Nothing went out to the device. Either it is out of reach, or it has been
 silent since the receiver was plugged in or since the system resumed. A
+device that sleeps isn't woken to read or change its settings either. A
 receiver that is not writable causes the same error. Wake the device and
 wait until `hyperfluxctl devices` shows it `online`, then try again.
 

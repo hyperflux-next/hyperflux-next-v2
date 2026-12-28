@@ -12,7 +12,8 @@ use hfx_proto::devices::{Kind, pairing_command, unpair_command};
 use hfx_proto::framing::{read_frame, write_frame};
 use hfx_proto::ids::LeaseDurationMs;
 use hfx_proto::messages::{
-    DeviceKind, Lane, LeaseOutcome, Pairing, PairingEnd, PairingResult, PairingStep,
+    DeviceKind, Lane, LeaseOutcome, Pairing, PairingEnd, PairingResult, PairingStep, Settings,
+    SettingsResult,
 };
 use hfx_proto::report::{self, Report};
 use hfx_proto::rpc::Call;
@@ -171,7 +172,7 @@ fn refused() {
     }
     assert!(commands(&h.sim).is_empty());
     // One at a time, and an app can't take a device while it runs.
-    let mut other = h.client(&["pairing", "native-routes"]);
+    let mut other = h.client(&["pairing", "native-routes", "settings"]);
     let token = token(&mut other, Lane::Pointer);
     let sim = h.sim.clone();
     let looking = thread::spawn(move || look_for(&mut c, DeviceKind::Mouse).unwrap());
@@ -182,6 +183,16 @@ fn refused() {
     let busy = busy.unwrap();
     assert_eq!(busy.outcome, LeaseOutcome::Busy);
     assert_eq!(busy.holder.unwrap().as_str(), "Pairing");
+    // Nor can one read a device's settings.
+    let settings = Settings {
+        receiver_id: other.snapshot().unwrap().receivers[0].receiver_id.clone(),
+        product_id: 0x00cd,
+        profile: None,
+        set: None,
+    };
+    let call = Call::Settings(settings);
+    let read = other.call::<SettingsResult>(call, Duration::from_secs(5));
+    assert_eq!(read.unwrap_err().code(), Some("HFX-113"));
     assert_eq!(looking.join().unwrap().end, PairingEnd::TimedOut);
 }
 

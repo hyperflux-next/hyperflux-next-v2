@@ -767,6 +767,7 @@ impl Receiver {
                         .map(|s| s.state),
                     openrazer: Some(d.openrazer()),
                     exchanges: None,
+                    extras: None,
                 })
                 .collect(),
             inventory: Some(if self.slots.named {

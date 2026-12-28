@@ -206,7 +206,7 @@ Device device(const Json& value)
     const Fields f(value,
                    {"device_id", "lane", "kind", "vendor_id", "product_id", "name", "support", "presence",
                     "last_seen_ms", "contact", "controllable", "controlled_by", "battery", "first_get", "refused",
-                    "slot", "openrazer", "exchanges"},
+                    "slot", "openrazer", "exchanges", "extras"},
                    "device");
     Device result;
     result.device_id = f.text("device_id");

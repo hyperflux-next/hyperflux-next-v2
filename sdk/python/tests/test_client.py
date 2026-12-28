@@ -20,7 +20,8 @@ from hyperflux_sdk import client as wire  # noqa: E402
 
 FIXTURES = HERE.parents[2] / "crates/hfx-proto/tests/fixtures"
 # Leases, transact, bench and capture are for clients that control devices. This one reads.
-NOT_SPOKEN = ("acquire-lease-", "renew-lease-", "release-lease-", "transact-", "bench-", "capture-", "probe-", "pairing-")
+NOT_SPOKEN = ("acquire-lease-", "renew-lease-", "release-lease-", "transact-", "bench-", "capture-", "probe-", "pairing-",
+              "settings-")
 checked = set()
 
 
@@ -61,6 +62,7 @@ def test_replies_decode():
     assert (mouse.slot, mouse.openrazer) == ("connected", wire.OpenRazer("live", None))
     assert keyboard.openrazer == wire.OpenRazer("retrying", "serial read not answered")
     assert mouse.exchanges == wire.Exchanges(210, 203, 4, 5, 0) and keyboard.exchanges.no_answer == 1
+    assert mouse.extras.settings[0] == "smart-dimming" and mouse.extras.profiles == 5 and keyboard.extras is None
     assert (mouse.first_get.saved_us, keyboard.first_get) == (None, wire.FirstGet(4500, 4000, 5000))
 
     assert wire.decode_wait(reply("wait-reply")) == wire.WaitResult(42, 7, False)

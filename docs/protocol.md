@@ -125,6 +125,7 @@ method name gets HFX-102 and the connection stays open.
 | `capture` | `capture` | `CaptureResult` |
 | `probe-receiver` | `probe-receiver` | `ReceiverProbe` |
 | `pairing` | `pairing` | `PairingResult` |
+| `settings` | `settings` | `SettingsResult` |
 
 Calling a method whose feature wasn't enabled in `hello` gets HFX-102.
 
@@ -165,7 +166,8 @@ the same `Welcome` again. A different one gets HFX-103.
 | `features` | array of `Feature` | enabled features: requested ones the bridge serves, sorted ascending |
 
 Served features: `bench`, `bench-interval`, `capture`, `native-routes`,
-`pairing`, `probe-receiver`, `wait`. Unknown optional features are ignored.
+`pairing`, `probe-receiver`, `settings`, `wait`. Unknown optional features
+are ignored.
 
 ### snapshot
 
@@ -211,6 +213,7 @@ Params `{}`. Result `Snapshot`:
 | `slot` | `"connected"` \| `"not-connected"`, optional | what the receiver's paired slots last said: connected through the receiver now, or not (switched off, or on its cable). Left out when the slots haven't named this device |
 | `openrazer` | object, optional | the device's virtual OpenRazer device: `state` (below) and `reason` (`HumanMessage`, optional: the last failure for `retrying` and `blocked`, why not for `not-offered`). Left out by bridges that don't report it |
 | `exchanges` | object, optional | counts of the device's exchanges since the bridge started, including the bridge's own and the apps' but not bench's, all numbers: `sent` (requests that went out), `first_read` (answered at the first read), `reread_other` (reads again after a reply that answered something else, usually the receiver's previous answer), `reread_busy` (reads again after a busy answer) and `no_answer` (ended without a matching answer). The counts go on across replugs. Left out by bridges that don't report it, and for a device with no exchange yet |
+| `extras` | object, optional | what the device can do besides what OpenRazer has: `settings` (array of the names the `settings` method takes for it), `buttons` (bool: what its buttons or keys do can be changed, see [Command check](#command-check)), `macros` (bool: it stores macros) and `profiles` (number: how many profiles of its own an app can fill). Only for a client with the `settings` feature, and left out for a device with none of this |
 
 `openrazer.state`:
 
@@ -457,14 +460,15 @@ A tested or checked mouse can say which buttons it has (class `0x02`, id
 does (`0x8c`, with slot, button and layer). A keyboard answers for one key
 (`0x8d`) or lists them (`0x8f`, with slot, layer and the first key wanted).
 A page of that list starts with the slot and layer, then holds nine keys,
-eight bytes each: key, function, data length and five bytes of data. Changing them passes only on the two tested
-devices, a button (`0x0c`) on the 35K and a key (`0x0d`) on the
-DeathStalker. The arguments are slot, button or key, layer, function, data
-length and five bytes of data, in a data size of 10, or 80 as Synapse pads
-them. The slot must be 0 to 5, the layer 0 or 1 (Hypershift), and the
-bytes past the data length zero. Slot 0 is what the device does now. On the
-35K, switching profiles (class `0x05`, id `0x04`) fills it again from the
-profile switched to, so a change made there is gone.
+eight bytes each: key, function, data length and five bytes of data.
+Changing them passes only on the two tested devices, a button (`0x0c`) on
+the 35K and a key (`0x0d`) on the DeathStalker. The arguments are slot,
+button or key, layer, function, data length and five bytes of data, in a
+data size of 10, or 80 as Synapse pads them. The slot must be 0 to 5, the
+layer 0 or 1 (Hypershift), and the bytes past the data length zero. Slot 0
+is what the device does now. On the 35K, switching profiles (class `0x05`,
+id `0x04`) fills it again from the profile switched to, so a change made
+there is gone.
 Both keep macros too (class `0x06`): the list, the room one takes, which
 makes it, its contents and deleting it. Only the 35K keeps a macro's name.
 
@@ -695,6 +699,60 @@ without an answer. Those go on, with `answer` null. An unknown or read-only
 receiver gets HFX-109. A `product_id` that isn't a tested or checked
 device's gets HFX-115, and one that's missing HFX-103.
 
+### settings
+
+Needs the `settings` feature. Reads the settings a device keeps itself, and
+changes them. The snapshot's `extras` says which ones a device has. The
+bridge builds the commands, the ones Synapse sends, and no lease is needed.
+Each command waits its turn in the receiver's queue, so an app or OpenRazer
+can go on drawing meanwhile.
+
+Params:
+
+| Field | Type | |
+| --- | --- | --- |
+| `receiver_id` | `ReceiverId` | |
+| `product_id` | number | the device's wireless id, such as `205` (00CD) |
+| `profile` | number, optional | for a device with profiles of its own: 1 to `extras.profiles`, or 0 for what the device does now. The profile that's on when left out |
+| `set` | object, optional | the settings to change, by name |
+
+Result `SettingsResult`: `settings`, an object with every setting the device
+has, read after the change when there was one.
+
+| Setting | Value |
+| --- | --- |
+| `idle-dimming` | `{"on": bool, "minutes": 1-15}`: the lights go down after that long without a key |
+| `power-saving` | `{"on": bool, "minutes": 15-60}` until the device sleeps |
+| `smart-dimming` | `{"on": bool, "to": 50, 25 or 0}`, a percentage |
+| `reel-speed`, `acceleration` | `"low"`, `"medium"` or `"high"`, for the scroll wheel |
+| `charge-limit` | `{"on": bool, "percent": 0-100}` |
+| `tracking` | where a lifted mouse stops tracking: `{"height": "low"}`, `"medium"` or `"high"`, or `{"lift_off": 2-26, "landing": 1-25}` with `landing` the lower one |
+
+`set` takes a setting's whole value, so send `on` along with new `minutes`.
+A setting the device gave no answer for is left out of the result. So is one
+with a value that has no name here, such as a `tracking` surface taught in
+Synapse. To see whether a change was taken, compare the result with what you
+sent. `minutes` in the result are rounded, and can be outside the range
+above when something else set the timer (OpenRazer sets it in seconds).
+
+`smart-dimming`, `reel-speed` and `acceleration` belong to a profile. A
+change to profile 0 lasts until another profile is turned on. The others are
+the same in every profile. A profile can be switched on the mouse itself,
+and no revision says so.
+
+A read that gets busy or no answer is sent again after 50 ms, three times in
+all. A write goes out once. A call takes about 25 ms on the simulated 35K,
+and 200 ms more with `charge-limit` in `set`, which the mouse needs before
+it can be read. Once started, a change is finished even if the connection
+closes.
+
+Before anything is sent, a value out of range gets HFX-103, and a device or
+setting `extras` doesn't name HFX-108. A device that sleeps or can't be
+reached gets HFX-109 and isn't woken. It also gets HFX-109 when it doesn't
+answer at all, or HFX-110 if a write had gone out by then. HFX-106 means that
+another `settings` or `bench` call has the device, and HFX-113 that the
+receiver is looking for a device or pairing one.
+
 ## Error codes
 
 1xx codes come from the bridge. 2xx to 4xx are Doctor findings
@@ -709,14 +767,14 @@ under `hello`.
 | HFX-103 | The application sent a request HyperFlux Next V2 can't accept. | method before hello, second different hello, inverted version range, reused request id, report or command refused |
 | HFX-104 | Another connection is already using this client id. | hello |
 | HFX-105 | The application doesn't hold control of this device. | lease problems |
-| HFX-106 | HyperFlux Next V2 is busy and didn't start this operation. | lease limit |
+| HFX-106 | HyperFlux Next V2 is busy and didn't start this operation. | lease limit, `settings` while another call has the device |
 | HFX-107 | The receiver reconnected, so this device handle is out of date. | token from an ended generation |
-| HFX-108 | HyperFlux Next V2 can't control this device that way. | unknown or unqualified token, unsupported bench query |
-| HFX-109 | The receiver couldn't take the request, so nothing was sent. | route unavailable, receiver not writable or gone |
-| HFX-110 | The request may have reached the device, so HyperFlux Next V2 won't repeat it. | transact outcome `may-have-been-sent` |
+| HFX-108 | HyperFlux Next V2 can't control this device that way. | unknown or unqualified token, unsupported bench query, a setting the device doesn't have |
+| HFX-109 | The receiver couldn't take the request, so nothing was sent. | route unavailable, receiver not writable or gone, `settings` for a device that sleeps |
+| HFX-110 | The request may have reached the device, so HyperFlux Next V2 won't repeat it. | transact outcome `may-have-been-sent`, `settings` changed but not read back |
 | HFX-111 | The request ran out of time before it could be sent. | transact timeout before sending |
 | HFX-112 | HyperFlux Next V2 stopped this operation because an internal check failed. | bug in the bridge |
-| HFX-113 | The receiver is already looking for a device or pairing one. | pairing while another step runs |
+| HFX-113 | The receiver is already looking for a device or pairing one. | pairing or `settings` while a step runs |
 | HFX-114 | An app controls the mouse or keyboard, so pairing didn't start. | pairing while a client holds a lease |
 | HFX-115 | HyperFlux Next V2 can't pair or unpair this device yet. | pairing with an unknown or listed `product_id` |
 | HFX-116 | The receiver looked, but found no device. | `code` of a look that found none or timed out |

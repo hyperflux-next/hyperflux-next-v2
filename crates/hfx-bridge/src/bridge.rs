@@ -18,6 +18,7 @@ use crate::notify::{self, Notifier};
 use crate::platform::OpenRazerEnv;
 use crate::poll::Poller;
 use crate::server::{Conn, MAX_CONNECTIONS};
+use crate::settings::SettingsRun;
 use crate::state::{
     self, Change, Device, LANES, PROBE_RETRY_MS, PUBLISH_RETRY_MS, Publish, Receiver, lane_name,
 };
@@ -60,7 +61,7 @@ const MAX_EVENT_AGE_MS: u64 = 60_000;
 /// We drop a teardown the keeper has not finished by then.
 const TEARDOWN_GIVE_UP_MS: u64 = vdev::TEARDOWN_DEADLINE_MS + 1_000;
 /// Exchanges the bridge starts itself get the full 1 s budget.
-const OWN_TIMEOUT_MS: u64 = 1_000;
+pub(crate) const OWN_TIMEOUT_MS: u64 = 1_000;
 /// How long shutdown waits for virtual devices to come down.
 const SHUTDOWN_GRACE_MS: u64 = 6_000;
 /// More time between CLOCK_MONOTONIC and CLOCK_BOOTTIME than this means
@@ -118,6 +119,7 @@ pub(crate) enum Origin {
     /// A stop or unpair, and the call waiting for its answer with the
     /// product it unpairs.
     PairingStop(Option<(u64, RequestId, Option<u16>)>),
+    Settings(Box<SettingsRun>),
     Uhid {
         live: u64,
     },
@@ -223,6 +225,8 @@ pub struct Bridge {
     /// OpenRazer requests that came while the bridge's own battery query
     /// had the device: receiver, lane, virtual device and the request.
     behind_probe: Vec<(u64, Lane, u64, Report)>,
+    /// The `settings` calls whose next command waits.
+    pub(crate) settings: Vec<SettingsRun>,
 }
 
 /// What the bridge runs with, besides its socket.
@@ -314,6 +318,7 @@ impl Bridge {
             exchanges: BTreeMap::new(),
             waits: crate::waits::Waits::new(state_dir.as_deref()),
             behind_probe: Vec::new(),
+            settings: Vec::new(),
         };
         bridge.suspended_ms = bridge.suspend_gap();
         bridge.watchdog = notify::watchdog_interval_ms().map(|i| (i, bridge.now + i));
@@ -978,7 +983,7 @@ impl Bridge {
         {
             let own = matches!(
                 p.origin,
-                Origin::Probe { .. } | Origin::Serial | Origin::Bench { .. }
+                Origin::Probe { .. } | Origin::Serial | Origin::Bench { .. } | Origin::Settings(_)
             );
             self.device_answered(p.rx, p.lane, p.pid, request, response, own);
         }
@@ -1001,6 +1006,7 @@ impl Bridge {
             Origin::Slots(step) => self.slots_done(p.rx, step, result.ok()),
             Origin::PairingStart(conn) => self.pairing_started(conn, result),
             Origin::PairingStop(asker) => self.pairing_stopped(p.rx, asker, result),
+            Origin::Settings(run) => self.settings_answered(run, result),
             Origin::Uhid { live } => self.uhid_done(&p, live, result),
         }
     }
@@ -1010,7 +1016,11 @@ impl Bridge {
     fn count(&mut self, p: &Pending, result: &Result<Report, Failure>, gets: u8, rereads: [u8; 2]) {
         let counted = matches!(
             p.origin,
-            Origin::Transact { .. } | Origin::Probe { .. } | Origin::Serial | Origin::Uhid { .. }
+            Origin::Transact { .. }
+                | Origin::Probe { .. }
+                | Origin::Serial
+                | Origin::Settings(_)
+                | Origin::Uhid { .. }
         ) && !matches!(result, Err(Failure::NotSent(_)));
         let Some(r) = self.receivers.get(&p.rx).filter(|_| counted) else {
             return;
@@ -2095,6 +2105,7 @@ impl Bridge {
             self.settle();
             self.ask_slots();
             self.run_probes();
+            self.run_settings();
             self.publish_batteries();
             self.drive_vdevs();
             let mut expired = Vec::new();
@@ -2238,6 +2249,7 @@ impl Bridge {
         times.extend(self.waiting.next());
         times.extend(self.leases.next_expiry());
         times.extend(self.waits.due());
+        times.extend(self.settings.iter().map(|r| r.due));
         for rx in self.receivers.values() {
             times.extend(rx.slots.due.filter(|_| rx.usable() && !rx.slots.running));
             times.extend(rx.worker.next_deadline());

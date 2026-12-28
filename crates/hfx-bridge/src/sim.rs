@@ -67,6 +67,11 @@ struct SimDevice {
     unsupported: Vec<(u8, u8)>,
     /// The answer to 00:81.
     firmware: [u8; 2],
+    /// The settings it keeps, by class, write command and profile, as the
+    /// arguments of the last write.
+    kept: BTreeMap<(u8, u8, u8), Vec<u8>>,
+    /// A new charge limit takes until then. Its read gets busy.
+    limit_from: Option<Instant>,
     requests: Vec<Report>,
     /// All of them, while `requests` keeps the recent ones.
     asked: u64,
@@ -91,6 +96,17 @@ impl SimDevice {
             answer_after: Vec::new(),
             unsupported: Vec::new(),
             firmware: [2, 0x33],
+            kept: if mouse {
+                BTreeMap::from([
+                    ((0x05, 0x04, 0), vec![1]),
+                    ((0x07, 0x12, 0), vec![0xd0]),
+                    ((0x0b, 0x0b, 0), vec![0, 4, 1, 1]),
+                    ((0x0b, 0x05, 0), vec![0, 4, 12, 11, 0, 0, 0, 0, 0, 0]),
+                ])
+            } else {
+                BTreeMap::from([((0x07, 0x0b, 0), vec![0, 1, 1, 0x2c, 0x14])])
+            },
+            limit_from: None,
             requests: Vec::new(),
             asked: 0,
         }
@@ -137,7 +153,7 @@ impl SimDevice {
                     r[args..args + serial.len().min(22)]
                         .copy_from_slice(&serial[..serial.len().min(22)]);
                 }
-                _ => {}
+                _ => self.keep(&mut r),
             }
         }
         if self.misroute > 0 {
@@ -147,6 +163,42 @@ impl SimDevice {
         }
         r[report::CHECKSUM] = report::checksum(&r);
         Some(r)
+    }
+}
+
+impl SimDevice {
+    /// Keeps a setting that's written, or puts it in the answer to its read.
+    fn keep(&mut self, r: &mut Report) {
+        let (class, id) = (r[report::CLASS], r[report::COMMAND]);
+        let args = report::ARGS..report::ARGS + usize::from(r[report::DATA_SIZE]);
+        let write = (class, id & 0x7f);
+        // These have a value per profile, and 0 for what the mouse does now.
+        let per_profile = matches!(write, (0x07, 0x13) | (0x02, 0x22 | 0x23));
+        let one = matches!(
+            write,
+            (0x05, 0x04) | (0x07, 0x03 | 0x08 | 0x0b | 0x12) | (0x0b, 0x05 | 0x0b)
+        );
+        if !per_profile && !one {
+            return;
+        }
+        let profile = if per_profile { r[report::ARGS] } else { 0 };
+        let key = (class, write.1, profile);
+        if id == write.1 {
+            if write == (0x07, 0x12) {
+                self.limit_from = Some(Instant::now() + Duration::from_millis(100));
+            }
+            self.kept.insert(key, r[args].to_vec());
+        } else if write == (0x07, 0x12) && self.limit_from.is_some_and(|t| Instant::now() < t) {
+            r[report::STATUS] = report::STATUS_BUSY;
+        } else if let Some(kept) = self.kept.get(&key) {
+            let mut kept = kept.clone();
+            if write == (0x0b, 0x05) {
+                // One byte more than the write has: the height first.
+                kept.insert(2, self.kept[&(0x0b, 0x0b, 0)][3]);
+            }
+            kept.resize(args.len(), 0);
+            r[args].copy_from_slice(&kept);
+        }
     }
 }
 
