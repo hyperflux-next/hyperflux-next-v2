@@ -34,6 +34,11 @@ device table and the OpenRazer route constants. Then the device catalog,
   runs as the user whose socket it serves. systemd starts one per user
   from `hyperflux-next-client@.socket`, and it copies that user's
   connections to the system socket and back without reading them.
+- The settings helper, `hyperflux-next-settings` (`cable.rs` in
+  `crates/hfx-bridge`), runs as the user, for one command at a time. It
+  does what the bridge's `settings` method does, for a device on its cable
+  or its own dongle, and shares that method's code. It talks to the device
+  through hidraw and needs neither the bridge nor the receiver.
 - The simulator, `hyperflux-next-sim` (`crates/hfx-bridge`), runs as any
   user. It's a fake receiver behind hidraw, for running the whole stack
   without hardware. A developer tool, not packaged.
@@ -51,7 +56,7 @@ device table and the OpenRazer route constants. Then the device catalog,
 - Packaging, units, udev rules, CI and docs live in `packaging`, `systemd`,
   `udev`, `.github` and `docs`.
 
-There are four packages:
+There are five packages:
 
 - `hyperflux-next-v2-linux` (Core): the bridge, the keeper, `hyperfluxctl`,
   the four units, sysusers, `udev/99-hyperflux-next.rules`, `uhid` in
@@ -65,6 +70,8 @@ There are four packages:
   the other two, and on Arch on the plugin package as well.
 - `hyperflux-next-v2-openrgb-plugin`: the OpenRGB plugin and the nlohmann
   json notice. Depends on Core.
+- `hyperflux-next-v2-settings`: the settings helper, its udev rule and its
+  man page. It depends on none of the others.
 
 The plugin package is built for a different OpenRGB on each distribution:
 
@@ -554,6 +561,9 @@ There are no other units or drop-ins.
   (`static_node=uhid`) gets `GROUP="hyperflux-keeper", MODE="0660"`. The ids
   and the interface number are matched in separate rules, because udev
   matches all `ATTRS` of one rule on one parent.
+- `udev/99-hyperflux-next-settings.rules` (settings) gives OpenRazer's group
+  one hidraw node of each device in `cable.rs`: the interface that takes
+  OpenRazer's reports. The group is filled in at install.
 - `integrations/openrazer/69-hyperflux-next-openrazer-access.rules` (Full)
   acts on `ACTION=="add", SUBSYSTEM=="drivers"` for the four OpenRazer
   drivers. It gives `/sys%p/unbind` the group `hyperflux-keeper` and mode
@@ -623,6 +633,7 @@ The product version is `version` in the root `Cargo.toml`.
 | `packaging/debian/changelog` | first line `hyperflux-next-v2 (1.0.0-1) ...` |
 | `packaging/rpm/hyperflux-next-v2.spec` | `Version: 1.0.0` |
 | `CHANGELOG.md` | first heading `## 1.0.0` |
+| `man/*.1` | `.TH` line |
 
 The keeper binary takes its version from the same crate.
 
@@ -971,6 +982,23 @@ isn't tied to its connection: Synapse sends three commands for a pair of
 tracking heights, and stopping after two would leave the mouse with the old
 ones.
 
+### Settings on a cable
+
+`cable.rs` sends the same commands without the bridge. On the cable
+OpenRazer's driver reads an answer 31 ms after its request (for the 35K),
+once, and drops one that isn't its own. Its lock is inside the kernel. With
+both asking at once, 47 of the driver's 128 reads failed on the tested mouse,
+and 28 of our 152 got no answer. With openrazer-daemon stopped for each of
+our exchanges, all of them were right.
+
+SIGSTOP reaches a thread that's inside the driver when its exchange is over,
+so the helper waits until every thread has stopped. It starts a second
+process first, which holds one end of a pipe and sends SIGCONT when the
+helper is gone, however it went. A lock on the program file keeps two
+helpers from letting the daemon go on in each other's exchange. Programs that
+write to the driver's sysfs files themselves aren't stopped. An answer to one
+of those is skipped like the receiver's stray ones.
+
 ### Bench
 
 Each measured query follows a device mode query (00/84), sent with the
@@ -1176,7 +1204,7 @@ under 1.5 MiB each. A CI size check runs on the release build
 `scripts/package.sh arch` packages them, they come to 844 KiB, 618 KiB and
 999 KiB.
 
-The project's own code should stay under 44,500 non-blank lines. That counts
+The project's own code should stay under 45,000 non-blank lines. That counts
 Rust, C++, Python, shell, make, CMake and completions, tests included.
 Patches, fixtures, vendored files and Markdown are excluded.
 `scripts/loc-check.sh` checks it in CI, per part, against the budgets below.
@@ -1213,13 +1241,13 @@ Line budgets per part:
 
 | Part | Budget |
 | --- | --- |
-| hfx-bridge | 18,700 |
+| hfx-bridge | 19,300 |
 | hyperfluxctl | 9,800 |
 | OpenRGB plugin + C++ SDK | 6,000 |
 | hfx-proto | 5,400 |
 | Python SDK | 600 |
-| scripts and packaging | 2,500 |
-| total | 44,500 |
+| scripts and packaging | 2,550 |
+| total | 45,000 |
 
 `scripts/loc-check.sh` counts the lines in CI. The run fails when a part
 goes over its budget, or the whole tree goes over the total. The total also
@@ -1336,6 +1364,12 @@ nobody else can open interface 0 for writing. Root can. So could a user whom
 another package's udev rules gave an ACL on the receiver's hidraw nodes. The
 bridge skips replies to someone else's requests as non-matching, but their
 writes still reach the device.
+
+The settings helper has no rights of its own. OpenRazer's group may open
+one interface of a wired device, and can then send it any report, not just
+the helper's. That group could already change the device through
+OpenRazer's sysfs files, and read its keys. The receiver's nodes aren't
+covered, so the bridge stays the only writer there.
 
 ### The uaccess caveat
 

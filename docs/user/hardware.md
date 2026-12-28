@@ -167,6 +167,9 @@ read. If the hash on the cable differs from the paired device's, it is
 another unit and the copy stays. If it matches, it is the paired device on
 its cable, and the copy goes.
 
+The bridge has no say over a wired device. A
+[package of its own](without-the-receiver.md) changes its settings there.
+
 Without a hash to compare (an older driver that lacks the attribute, or an
 unreadable serial), the bridge goes by the wired id alone, and a second
 unit's cable then hides the paired device's copy while it is plugged in.

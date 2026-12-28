@@ -1,0 +1,55 @@
+.\" SPDX-License-Identifier: GPL-2.0-only
+.TH HYPERFLUX-NEXT-SETTINGS 1 2026-12-28 "HyperFlux Next V2 1.1.0" "User Commands"
+.SH NAME
+hyperflux-next-settings \- settings of Razer devices that OpenRazer has no command for
+.SH SYNOPSIS
+.B hyperflux-next-settings
+.RI [ product
+.RB [ \-\-profile
+.IR n ]
+.RB [ \-\-set
+.IR json ]]
+.SH DESCRIPTION
+Reads and changes settings a Razer device keeps itself, while the device is
+on its cable or its own dongle.
+It works next to OpenRazer, whose service it stops for a few milliseconds
+for each command.
+Desktop apps run it.
+On a HyperFlux V2 receiver the HyperFlux Next V2 bridge does the same.
+.PP
+Without
+.I product
+it lists the devices it can do this for.
+With one, such as
+.BR 00cc ,
+it prints that device's settings.
+It always prints one line of JSON.
+.SH OPTIONS
+.TP
+.BI \-\-profile " n"
+Read and change this profile of the device.
+The default is the one that is on.
+.TP
+.BI \-\-set " json"
+Change these settings first.
+The names and values are in the project's
+.IR docs/protocol.md .
+.TP
+.B \-\-help
+Print a short help text.
+.TP
+.B \-\-version
+Print the version.
+.SH EXIT STATUS
+0 when the settings or the list were printed, 1 when an error was, and 2 when
+the arguments made no sense.
+.SH EXAMPLES
+.TP
+.B hyperflux-next-settings 00cc \-\-set \(aq{"tracking":{"height":"low"}}\(aq
+Give the Basilisk V3 Pro 35K the shortest tracking distance.
+.SH FILES
+.TP
+.I /usr/lib/udev/rules.d/99-hyperflux-next-settings.rules
+Lets OpenRazer's group use the devices.
+.SH SEE ALSO
+.BR hyperfluxctl (1)

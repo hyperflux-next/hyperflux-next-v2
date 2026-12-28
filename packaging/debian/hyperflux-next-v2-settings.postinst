@@ -1,0 +1,12 @@
+#!/bin/sh
+set -e
+
+# A device that's plugged in already gets the rule as well.
+if [ "$1" = configure ] && [ -d /run/systemd/system ]; then
+    udevadm control --reload || true
+    udevadm trigger --action=change --subsystem-match=hidraw || true
+fi
+
+#DEBHELPER#
+
+exit 0

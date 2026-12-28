@@ -310,7 +310,7 @@ impl Waiting {
     }
 }
 
-struct HidrawControl(Box<dyn HidFeature>);
+pub struct HidrawControl(pub Box<dyn HidFeature>);
 
 impl FeaturePipe for HidrawControl {
     fn set(&mut self, wire: &Report) -> Result<(), Errno> {
@@ -388,51 +388,67 @@ fn read_trimmed(path: &Path) -> Option<String> {
         .map(|s| s.trim().to_owned())
 }
 
+/// The USB devices with one of Razer's product ids, and their hidraw nodes.
+///
+/// # Errors
+/// Fails when sysfs can't be read.
+pub fn usb_devices(product_id: u16) -> io::Result<Vec<Found>> {
+    let mut devices: BTreeMap<String, Found> = BTreeMap::new();
+    let wanted = format!(":{:04X}:{product_id:04X}.", RECEIVER.vendor_id);
+    for entry in std::fs::read_dir("/sys/class/hidraw")? {
+        let entry = entry?;
+        let Ok(node_dir) = std::fs::canonicalize(entry.path()) else {
+            continue;
+        };
+        // .../<usb device>/<interface>/<hid device>/hidraw/hidrawN
+        let Some(hid) = node_dir.parent().and_then(Path::parent) else {
+            continue;
+        };
+        let hid_name = hid.file_name().and_then(|n| n.to_str());
+        let Some(hid_name) = hid_name.filter(|n| n.contains(&wanted)) else {
+            continue;
+        };
+        let Some(interface) = hid.parent() else {
+            continue;
+        };
+        let Some(number) = read_trimmed(&interface.join("bInterfaceNumber"))
+            .and_then(|n| u8::from_str_radix(&n, 16).ok())
+        else {
+            continue;
+        };
+        let Some(usb) = interface.parent().and_then(Path::to_str) else {
+            continue;
+        };
+        let node = format!("/dev/{}", entry.file_name().to_string_lossy());
+        let found = devices.entry(usb.to_owned()).or_insert_with(|| Found {
+            usb_path: usb.to_owned(),
+            nodes: BTreeMap::new(),
+            instance: String::new(),
+        });
+        if number == wire::IF_POINTER {
+            hid_name.clone_into(&mut found.instance);
+        }
+        found.nodes.insert(number, node);
+    }
+    Ok(devices.into_values().collect())
+}
+
+/// Opens a node for exchanges.
+///
+/// # Errors
+/// The open's errno.
+pub fn open_feature(node: &str) -> Result<Box<dyn HidFeature>, Errno> {
+    let fd = rustix::fs::open(node, OFlags::RDWR | OFlags::CLOEXEC, Mode::empty())?;
+    Ok(Box::new(SysNode(fd)))
+}
+
 impl HidHost for SysHidraw {
     fn scan(&mut self) -> io::Result<Vec<Found>> {
-        let mut receivers: BTreeMap<String, Found> = BTreeMap::new();
-        for entry in std::fs::read_dir("/sys/class/hidraw")? {
-            let entry = entry?;
-            let Ok(node_dir) = std::fs::canonicalize(entry.path()) else {
-                continue;
-            };
-            // .../<usb device>/<interface>/<hid device>/hidraw/hidrawN
-            let Some(hid) = node_dir.parent().and_then(Path::parent) else {
-                continue;
-            };
-            let wanted = format!(":{:04X}:{:04X}.", RECEIVER.vendor_id, RECEIVER.product_id);
-            let hid_name = hid.file_name().and_then(|n| n.to_str());
-            let Some(hid_name) = hid_name.filter(|n| n.contains(&wanted)) else {
-                continue;
-            };
-            let Some(interface) = hid.parent() else {
-                continue;
-            };
-            let Some(number) = read_trimmed(&interface.join("bInterfaceNumber"))
-                .and_then(|n| u8::from_str_radix(&n, 16).ok())
-            else {
-                continue;
-            };
-            let Some(usb) = interface.parent().and_then(Path::to_str) else {
-                continue;
-            };
-            let node = format!("/dev/{}", entry.file_name().to_string_lossy());
-            let found = receivers.entry(usb.to_owned()).or_insert_with(|| Found {
-                usb_path: usb.to_owned(),
-                nodes: BTreeMap::new(),
-                instance: String::new(),
-            });
-            if number == wire::IF_POINTER {
-                hid_name.clone_into(&mut found.instance);
-            }
-            found.nodes.insert(number, node);
-        }
-        Ok(receivers
-            .into_values()
-            .filter(|f| {
-                f.nodes.contains_key(&wire::IF_POINTER) && f.nodes.contains_key(&wire::IF_COMPOSITE)
-            })
-            .collect())
+        let mut found = usb_devices(RECEIVER.product_id)?;
+        found.retain(|f| {
+            f.nodes.contains_key(&wire::IF_POINTER) && f.nodes.contains_key(&wire::IF_COMPOSITE)
+        });
+        Ok(found)
     }
 
     fn watch_fd(&self) -> Option<BorrowedFd<'_>> {
@@ -462,8 +478,7 @@ impl HidHost for SysHidraw {
     }
 
     fn open_feature(&mut self, node: &str) -> Result<Box<dyn HidFeature>, Errno> {
-        let fd = rustix::fs::open(node, OFlags::RDWR | OFlags::CLOEXEC, Mode::empty())?;
-        Ok(Box::new(SysNode(fd)))
+        open_feature(node)
     }
 }
 

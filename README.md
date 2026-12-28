@@ -96,6 +96,9 @@ Each distribution has a guide with these steps in full:
 
    It prints `HyperFlux Next V2 is ready.` or tells you what to fix.
 
+No HyperFlux V2 receiver? One small package brings some of the settings to
+a [cable or the device's own dongle](docs/user/without-the-receiver.md).
+
 Replacing the older `hyperflux-next-*` packages (2.x or a test build)?
 Read [moving from 2.x](docs/user/moving-from-2x.md) first. The packages
 have new names, and 2.x installs need the new repository too.

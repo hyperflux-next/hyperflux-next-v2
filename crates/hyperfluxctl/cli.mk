@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 #
 # hyperfluxctl's man page and shell completions, and syntax checks for
-# them. The top-level Makefile defines the paths used here.
+# them and the other man page. The top-level Makefile defines the paths used here.
 
 CLI_COMPLETIONS := crates/hyperfluxctl/completions
 
@@ -23,6 +23,6 @@ cli-test:
 	if command -v zsh >/dev/null; then zsh -n $(CLI_COMPLETIONS)/_hyperfluxctl; fi
 	if command -v fish >/dev/null; then fish -n $(CLI_COMPLETIONS)/hyperfluxctl.fish; fi
 	if command -v groff >/dev/null; then \
-		test -z "$$(groff -man -ww -z man/hyperfluxctl.1 2>&1)"; fi
+		test -z "$$(groff -man -ww -z man/*.1 2>&1)"; fi
 
 TEST_TARGETS += cli-test

@@ -266,6 +266,15 @@ openrgb_loads_plugin() {
     wait "$pid" 2>/dev/null || true
 }
 
+echo "== Settings, without anything else of ours"
+add "$(pkg settings)"
+if installed hyperflux-next-v2-linux; then fail "the settings package brought Core along"; fi
+[ "$(hyperflux-next-settings --version)" = "$version" ] || fail "hyperflux-next-settings doesn't report $version"
+# The machine running this can have a device plugged in.
+hyperflux-next-settings | grep '^{"devices":\[' >/dev/null || fail "hyperflux-next-settings gave no list"
+contents hyperflux-next-v2-settings | grep '^/usr/share/man/man1/hyperflux-next-settings\.1' >/dev/null ||
+    fail "the settings man page is missing"
+
 echo "== Core"
 add "$(pkg linux)"
 no_enabled_units
@@ -343,7 +352,9 @@ done
     fail "openrazer-daemon is $daemon, but the packaged driver is $openrazer: rebuild against it"
 getent group "$group" >/dev/null || fail "no $group group"
 grep -qF "\"version\":\"$version\"" "$full_json" || fail "full.json names another version"
-for file in 69-hyperflux-next-openrazer-access.rules 70-hyperflux-next-openrazer-keys.rules 99-razer.rules; do
+grep -qF "GROUP=\"$group\"" "$rules/99-hyperflux-next-settings.rules" || fail "the settings rule names another group"
+for file in 69-hyperflux-next-openrazer-access.rules 70-hyperflux-next-openrazer-keys.rules 99-razer.rules \
+    99-hyperflux-next-settings.rules; do
     udevadm verify "$rules/$file" >/dev/null || fail "udevadm rejects $file"
 done
 # An assignment: a failed build stops the test here.
@@ -415,9 +426,10 @@ for ko in $modules; do
 done
 
 echo "== Removal"
-remove "${stock[@]}" "${openrgb_pkgs[@]}" "${ours[@]}"
+remove "${stock[@]}" "${openrgb_pkgs[@]}" "${ours[@]}" hyperflux-next-v2-settings
 # pacman -Rns may take dkms itself away. Look at what DKMS leaves on disk.
-for path in "$libexec" /usr/bin/hyperfluxctl "$rules/99-hyperflux-next.rules" \
+for path in "$libexec" /usr/bin/hyperfluxctl /usr/bin/hyperflux-next-settings \
+    "$rules/99-hyperflux-next.rules" "$rules/99-hyperflux-next-settings.rules" \
     "$units/hyperflux-next-bridge.service" "$units/hyperflux-next-keeper.service" "$full_json" "$plugin" \
     "/usr/src/openrazer-driver-$openrazer" /var/lib/dkms/openrazer-driver; do
     [ ! -e "$path" ] || fail "$path is still there"

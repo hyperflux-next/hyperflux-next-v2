@@ -753,6 +753,44 @@ answer at all, or HFX-110 if a write had gone out by then. HFX-106 means that
 another `settings` or `bench` call has the device, and HFX-113 that the
 receiver is looking for a device or pairing one.
 
+### settings without the receiver
+
+A device on its cable or its own dongle has no route through the bridge.
+The command `hyperflux-next-settings` reads and changes the same settings
+there. It's in a package of its own, `hyperflux-next-v2-settings`, which
+works without the bridge. Run it with an argument list, not through a shell:
+
+    hyperflux-next-settings
+    hyperflux-next-settings 00cc --profile 2 --set '{"reel-speed":"low"}'
+
+It prints one line of JSON. The first form lists the devices that are there:
+
+    {"devices":[{"product_id":204,"name":"Razer Basilisk V3 Pro 35K",
+     "connection":"cable","access":true,"extras":{...}}]}
+
+`product_id` is the USB id, which for a cable isn't the one the device has
+on the receiver. `connection` is `"cable"` or `"dongle"`. `extras` is the
+snapshot's, with `buttons` and `macros` always false. `access` is false when
+the user may not open the device.
+
+The second form takes the USB id in hex, and prints `{"settings":{...}}`
+like the `settings` method, with exit status 0. `profile` and `set` mean what
+they do there. On an error it prints `{"error":{"code":"HFX-109",
+"message":"..."}}` and exits with 1:
+
+- HFX-103: `--set` isn't valid, or a value is out of range
+- HFX-108: the device hasn't got that setting
+- HFX-109: it isn't plugged in, may not be opened or didn't answer (the
+  message says which), and nothing was changed
+- HFX-110: something was written, and could not be read back
+
+Arguments it can't read at all give exit status 2 and no JSON. Calls wait
+for each other.
+
+openrazer-daemon is stopped for each exchange with the device and goes on
+after it, about 7 ms on the 35K's cable. Reading all of the 35K's settings
+takes about 70 ms.
+
 ## Error codes
 
 1xx codes come from the bridge. 2xx to 4xx are Doctor findings

@@ -90,3 +90,19 @@ Description: HyperFlux Next V2 plugin for OpenRGB
  The package is built for the release's own OpenRGB. Ubuntu 26.10's is too
  old to load the plugin, and the package there is built for OpenRGB 1.1
  from openrgb.org.
+
+Package: hyperflux-next-v2-settings
+Architecture: amd64
+Depends: udev,
+         ${misc:Depends},
+         ${shlibs:Depends}
+Enhances: openrazer-daemon
+Description: settings of Razer devices that OpenRazer has no command for
+ The hyperflux-next-settings command reads and changes settings a Razer
+ device keeps itself, such as the tracking distance and the charge limit,
+ while the device is on its cable or its own dongle. Desktop apps run it.
+ It takes turns with OpenRazer, which it works next to.
+ .
+ It needs no HyperFlux V2 receiver and none of the other HyperFlux Next V2
+ packages. On the receiver the bridge in hyperflux-next-v2-linux does the
+ same.

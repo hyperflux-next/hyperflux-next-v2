@@ -26,6 +26,7 @@ LINES = [
     ("packaging/arch/PKGBUILD", r"(?m)^(pkgver=).*"),
     ("packaging/rpm/hyperflux-next-v2.spec", r"(?m)^(Version:\s+).*"),
     ("man/hyperfluxctl.1", r'(?m)^(\.TH HYPERFLUXCTL 1 \S+ "HyperFlux Next V2 )[0-9.]+'),
+    ("man/hyperflux-next-settings.1", r'(?m)^(\.TH HYPERFLUX-NEXT-SETTINGS 1 \S+ "HyperFlux Next V2 )[0-9.]+'),
     (".github/ISSUE_TEMPLATE/bug_report.yml", r"(?m)^(\s+placeholder: Arch Linux, \S+ )[0-9.]+"),
 ]
 

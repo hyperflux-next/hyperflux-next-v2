@@ -14,6 +14,8 @@ is enough. Doctor reports HFX-214 until the new bridge runs.
   by name, and the lights go on meanwhile.
 - The Basilisk V3 Pro 35K's tracking distance is one of them.
 - The bridge tells apps which of these settings a device has.
+- A new package, `hyperflux-next-v2-settings`, does the same for these two
+  devices on a cable or their own dongle. It needs no receiver.
 - Apps can change what the 35K's buttons and the DeathStalker V2 Pro TKL's
   keys do.
 - The 35K's own profiles can be made, switched, named and deleted. The

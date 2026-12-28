@@ -8,6 +8,7 @@
 
 pub mod battery;
 pub mod bridge;
+pub mod cable;
 pub mod capture;
 pub mod charge;
 pub mod decode;
@@ -22,7 +23,7 @@ pub mod platform;
 pub mod poll;
 pub mod proxy;
 pub mod server;
-mod settings;
+pub mod settings;
 pub mod sim;
 pub mod state;
 pub mod sysfs;

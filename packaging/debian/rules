@@ -40,13 +40,14 @@ override_dh_auto_install:
 	$(HFX_MAKE) DESTDIR=$(CURDIR)/debian/hyperflux-next-v2-openrazer-driver-dkms install-openrazer-dkms
 	$(HFX_MAKE) DESTDIR=$(CURDIR)/debian/hyperflux-next-v2-full install-full
 	$(HFX_MAKE) DESTDIR=$(CURDIR)/debian/hyperflux-next-v2-openrgb-plugin install-openrgb-plugin
+	$(HFX_MAKE) DESTDIR=$(CURDIR)/debian/hyperflux-next-v2-settings install-settings
 
 override_dh_gencontrol:
 	dh_gencontrol -- -V'hfx:OpenRGB=$(OPENRGB_RANGE)'
 
 override_dh_installdocs:
 	dh_installdocs
-	dh_installdocs -phyperflux-next-v2-linux target/LICENSE-rust-crates
+	dh_installdocs -phyperflux-next-v2-linux -phyperflux-next-v2-settings target/LICENSE-rust-crates
 
 # Nothing is enabled, started, stopped or restarted on install or upgrade.
 # The install guides tell people which units to enable.

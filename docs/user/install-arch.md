@@ -121,7 +121,7 @@ openrgb.org.
 
 ## The packages
 
-Full installs all four, Core just the first. None of them adds a driver
+Full installs the first four, Core just the first. None of them adds a driver
 for the receiver itself. The bridge reaches it through the kernel's own
 hidraw driver.
 
@@ -131,6 +131,8 @@ hidraw driver.
   with the HyperFlux Next V2 patches, in place of `openrazer-driver-dkms`
 - `hyperflux-next-v2-openrgb-plugin`: the OpenRGB plugin
 - `hyperflux-next-v2-full`: the OpenRazer rules and module list (Full)
+- `hyperflux-next-v2-settings`: settings for a device that's
+  [not on the receiver](without-the-receiver.md)
 
 HyperFlux Next V2 doesn't install or replace `openrazer-daemon`,
 Polychromatic or OpenRGB. Full needs the other packages at exactly its own
@@ -140,8 +142,8 @@ version, so pacman updates them together.
 
 Each release has the Arch packages and their signatures on its
 [release page](https://github.com/hyperflux-next/hyperflux-next-v2/releases).
-Download the four `arch-*.pkg.tar.zst` files and their `.sig` files into
-one directory. For Core, you need just `hyperflux-next-v2-linux` and its
+Download the first four packages above (`arch-*.pkg.tar.zst`) and their
+`.sig` files into one directory. For Core, you need just `hyperflux-next-v2-linux` and its
 signature. Give pacman the key as in the first part of step 1. It then
 checks each package's signature. Install them with:
 

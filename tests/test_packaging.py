@@ -122,7 +122,7 @@ def test_licence_in_every_package():
         body = pkgbuild.split(f"package_{name}() {{", 1)[1].split("\n}", 1)[0]
         assert '/usr/share/licenses/$pkgname" "$srcdir/$_srcdir/LICENSE"' in body, name
     sections = re.split(r"(?m)^%files ", read("packaging/rpm/hyperflux-next-v2.spec"))[1:]
-    assert len(sections) == 4 and all(re.search(r"(?m)^%license LICENSE\b", s) for s in sections)
+    assert len(sections) == 5 and all(re.search(r"(?m)^%license LICENSE\b", s) for s in sections)
     copyright = r"(?s).*\nFiles: \*\n[^\n]*\nLicense: GPL-2.0-only\n.*/usr/share/common-licenses/GPL-2\."
     assert re.match(copyright, read("packaging/debian/copyright"))
 
@@ -202,6 +202,21 @@ def test_receiver_access():
     assert re.search(r'(?m)^KERNEL=="uhid".* GROUP="hyperflux-keeper", MODE="0660"', rules)
     access = read("integrations/openrazer/69-hyperflux-next-openrazer-access.rules")
     assert "chgrp hyperflux-keeper /sys%p/unbind" in access
+
+
+def test_settings_access():
+    # The rule gives away the node the program opens, and no other. Its
+    # group is OpenRazer's, which the Makefile fills in.
+    ways = re.findall(r"Way\(0x(\w{4}), 0x\w{4}, Connection::\w+, (\d), ", read("crates/hfx-bridge/src/cable.rs"))
+    rules = read("udev/99-hyperflux-next-settings.rules")
+    given = [(pid, interface) for pids, interface in
+             re.findall(r'ATTRS\{idProduct\}=="([\w|]+)", GOTO="hyperflux_next_settings_(\d)"', rules)
+             for pid in pids.split("|")]
+    assert len(ways) == 4 and sorted(ways) == sorted(given)
+    for interface in {i for _, i in given}:
+        assert (f'LABEL="hyperflux_next_settings_{interface}"\n'
+                f'ATTRS{{bInterfaceNumber}}=="0{interface}", GROUP="plugdev", MODE="0660"\n') in rules
+    assert rules.count("MODE=") == 3
 
 
 def test_project_urls():

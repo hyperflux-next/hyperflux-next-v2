@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
 //! The settings a device keeps itself, read and written by name. The
-//! commands are the ones Synapse sends. Each goes through the queue on its
-//! own, without a lease, so an app's frames go out in between.
+//! commands are the ones Synapse sends. In the bridge each goes through the
+//! queue on its own, without a lease, so an app's frames go out in between.
+//! `cable.rs` sends the same ones to a device that isn't on the receiver.
 
 use crate::bridge::{Bridge, OWN_TIMEOUT_MS, Origin};
 use crate::methods::{error, reply};
@@ -11,7 +12,7 @@ use crate::transport::Failure;
 use hfx_proto::errors::ErrorCode;
 use hfx_proto::ids::RequestId;
 use hfx_proto::messages::{
-    ChargeLimit, Lane, Level, Presence, Setting, SettingValues, Settings, SettingsResult,
+    ChargeLimit, Extras, Lane, Level, Presence, Setting, SettingValues, Settings, SettingsResult,
     SmartDimming, Timer, Tracking,
 };
 use hfx_proto::report::{self, Report};
@@ -30,14 +31,9 @@ const TWO_HEIGHTS: u8 = 4;
 const DIM_TO: [u8; 3] = [50, 25, 0];
 const LEVELS: [Level; 3] = [Level::Low, Level::Medium, Level::High];
 
-/// One `settings` call. It goes on when its connection closes: a change of
-/// several commands isn't left half made.
-pub(crate) struct SettingsRun {
-    conn: u64,
-    id: RequestId,
-    pub rx: u64,
-    pub lane: Lane,
-    pid: u16,
+/// One read or change of a device's settings: which command comes next, and
+/// what the answers say in the end.
+pub struct Talk {
     settings: Vec<Setting>,
     set: SettingValues,
     profile: Option<u8>,
@@ -48,6 +44,24 @@ pub(crate) struct SettingsRun {
     tries: u8,
     answers: Vec<Report>,
     wrote: bool,
+}
+
+pub enum Next {
+    Send(Report),
+    /// Ask again after this many milliseconds.
+    Wait(u64),
+    Done,
+}
+
+/// One `settings` call. It goes on when its connection closes: a change of
+/// several commands isn't left half made.
+pub(crate) struct SettingsRun {
+    conn: u64,
+    id: RequestId,
+    pub rx: u64,
+    pub lane: Lane,
+    pid: u16,
+    talk: Talk,
     pub due: u64,
 }
 
@@ -211,7 +225,89 @@ fn values(a: &[Report]) -> SettingValues {
     }
 }
 
-impl SettingsRun {
+impl Talk {
+    /// # Errors
+    /// The device hasn't got a setting in `set`, or a value is out of range.
+    pub fn new(extras: Extras, profile: Option<u8>, set: SettingValues) -> Result<Self, ErrorCode> {
+        if extras.settings.is_empty() || named(&set).any(|s| !extras.settings.contains(&s)) {
+            return Err(ErrorCode::NotControllable);
+        }
+        if profile.is_some_and(|p| p > extras.profiles) || !in_range(&set) {
+            return Err(ErrorCode::InvalidRequest);
+        }
+        let mut todo = VecDeque::new();
+        if extras.profiles > 0 && profile.is_none() {
+            todo.push_back((command(0x05, 0x84, &[0]), 0));
+        }
+        if set.idle_dimming.is_some() {
+            let idle = reads(Setting::IdleDimming, None);
+            todo.extend(idle.into_iter().map(|r| (r, 0)));
+        }
+        Ok(Self {
+            settings: extras.settings,
+            set,
+            profile,
+            todo,
+            planned: false,
+            tries: 0,
+            answers: Vec::new(),
+            wrote: false,
+        })
+    }
+
+    pub fn step(&mut self) -> Next {
+        if self.todo.is_empty() && !self.planned {
+            self.plan();
+        }
+        match self.todo.front_mut() {
+            None => Next::Done,
+            Some((_, wait)) if *wait > 0 => Next::Wait(std::mem::take(wait)),
+            Some((request, _)) => Next::Send(*request),
+        }
+    }
+
+    /// What came of the command `step` gave. False when there's no point in
+    /// going on.
+    pub fn answered(&mut self, result: Result<Report, Failure>) -> bool {
+        let Some((request, _)) = self.todo.pop_front() else {
+            return false;
+        };
+        let status = result.as_ref().ok().map(|r| r[report::STATUS]);
+        let asleep = status == Some(report::STATUS_TIMEOUT);
+        if asleep || matches!(result, Err(Failure::NotSent(_))) {
+            return false;
+        }
+        if !report::is_query(&request) {
+            // Written once, whatever came back. The read after it tells.
+            self.wrote = true;
+            return true;
+        }
+        self.tries += 1;
+        if self.tries < TRIES && status.is_none_or(|s| s == report::STATUS_BUSY) {
+            self.todo.push_front((request, AGAIN_MS));
+            return true;
+        }
+        self.tries = 0;
+        // Without an answer it's gone. Asking on would hold up the others.
+        result.map(|response| self.answers.push(response)).is_ok()
+    }
+
+    /// What the device said.
+    ///
+    /// # Errors
+    /// It said nothing, and whether something was written before that.
+    pub fn result(&self) -> Result<SettingValues, ErrorCode> {
+        let settings = values(&self.answers);
+        if self.planned && settings != SettingValues::default() {
+            return Ok(settings);
+        }
+        Err(if self.wrote {
+            ErrorCode::MayHaveBeenSent
+        } else {
+            ErrorCode::NothingSent
+        })
+    }
+
     /// The writes, and a read of each setting after them. The charge
     /// limit's comes last, for its wait.
     fn plan(&mut self) {
@@ -259,13 +355,7 @@ impl Bridge {
             .ok_or(ErrorCode::NotControllable)?;
         let extras = d.entry.and_then(|e| e.extras());
         let extras = extras.ok_or(ErrorCode::NotControllable)?;
-        let set = params.set.unwrap_or_default();
-        if extras.settings.is_empty() || named(&set).any(|s| !extras.settings.contains(&s)) {
-            return Err(ErrorCode::NotControllable);
-        }
-        if params.profile.is_some_and(|p| p > extras.profiles) || !in_range(&set) {
-            return Err(ErrorCode::InvalidRequest);
-        }
+        let talk = Talk::new(extras, params.profile, params.set.unwrap_or_default())?;
         if self.pairing_on(rx).is_some() {
             return Err(ErrorCode::PairingRunning);
         }
@@ -283,31 +373,13 @@ impl Bridge {
         if running {
             return Err(ErrorCode::Busy);
         }
-        let mut todo = VecDeque::new();
-        if extras.profiles > 0 && params.profile.is_none() {
-            todo.push_back((command(0x05, 0x84, &[0]), 0));
-        }
-        if set.idle_dimming.is_some() {
-            todo.extend(
-                reads(Setting::IdleDimming, None)
-                    .into_iter()
-                    .map(|r| (r, 0)),
-            );
-        }
         Ok(SettingsRun {
             conn,
             id: id.clone(),
             rx,
             lane: d.lane,
             pid: d.pid,
-            settings: extras.settings,
-            set,
-            profile: params.profile,
-            todo,
-            planned: false,
-            tries: 0,
-            answers: Vec::new(),
-            wrote: false,
+            talk,
             due: self.now,
         })
     }
@@ -325,17 +397,15 @@ impl Bridge {
     }
 
     fn settings_next(&mut self, mut run: Box<SettingsRun>) {
-        if run.todo.is_empty() && !run.planned {
-            run.plan();
-        }
-        let Some((request, wait)) = run.todo.front_mut() else {
-            return self.settings_end(&run);
+        let request = match run.talk.step() {
+            Next::Done => return self.settings_end(&run),
+            Next::Wait(ms) => {
+                run.due = self.now + ms;
+                return self.settings.push(*run);
+            }
+            Next::Send(request) => request,
         };
-        if *wait > 0 {
-            run.due = self.now + std::mem::take(wait);
-            return self.settings.push(*run);
-        }
-        let (request, rx, lane) = (*request, run.rx, run.lane);
+        let (rx, lane) = (run.rx, run.lane);
         let device = self.receivers.get(&rx).and_then(|r| r.device(lane));
         if device.is_none_or(|d| d.pid != run.pid) {
             return self.settings_end(&run);
@@ -353,31 +423,11 @@ impl Bridge {
         mut run: Box<SettingsRun>,
         result: Result<Report, Failure>,
     ) {
-        let Some((request, _)) = run.todo.pop_front() else {
-            return;
-        };
-        let status = result.as_ref().ok().map(|r| r[report::STATUS]);
-        let asleep = status == Some(report::STATUS_TIMEOUT);
-        if asleep || matches!(result, Err(Failure::NotSent(_))) {
-            return self.settings_end(&run);
+        if run.talk.answered(result) {
+            self.settings_next(run);
+        } else {
+            self.settings_end(&run);
         }
-        if !report::is_query(&request) {
-            // Written once, whatever came back. The read after it tells.
-            run.wrote = true;
-            return self.settings_next(run);
-        }
-        run.tries += 1;
-        if run.tries < TRIES && status.is_none_or(|s| s == report::STATUS_BUSY) {
-            run.todo.push_front((request, AGAIN_MS));
-            return self.settings_next(run);
-        }
-        run.tries = 0;
-        match result {
-            Ok(response) => run.answers.push(response),
-            // Not there any more. Asking on would hold up the other device.
-            Err(_) => return self.settings_end(&run),
-        }
-        self.settings_next(run);
     }
 
     /// Answers with what the device said, or with why it said nothing.
@@ -386,16 +436,10 @@ impl Bridge {
             return;
         };
         conn.parked = None;
-        let settings = values(&run.answers);
-        if run.planned && settings != SettingValues::default() {
-            return reply(conn, &run.id, &SettingsResult { settings });
+        match run.talk.result() {
+            Ok(settings) => reply(conn, &run.id, &SettingsResult { settings }),
+            Err(code) => error(conn, &run.id, code),
         }
-        let code = if run.wrote {
-            ErrorCode::MayHaveBeenSent
-        } else {
-            ErrorCode::NothingSent
-        };
-        error(conn, &run.id, code);
     }
 }
 
