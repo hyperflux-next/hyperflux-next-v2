@@ -561,9 +561,28 @@ sudo rm -r /var/lib/dkms/hid-hyperflux-next
 
 One of `razerkbd`, `razermouse`, `razerkraken` or `razeraccessory` is
 missing or not loaded, or the kernel still has an older copy loaded. That is
-normal right after installing or updating Full. Reboot first. If Doctor
-still reports it afterwards, reinstall
+normal right after installing or updating Full: the new driver is on the
+disk, and the kernel keeps the old one until something loads the new one.
+Reboot first. If Doctor still reports it afterwards, reinstall
 `hyperflux-next-v2-openrazer-driver-dkms` (see [HFX-402](#hfx-402)).
+
+When Doctor says an older copy is loaded, you can also swap it without a
+reboot. Close OpenRGB and Polychromatic (its tray icon too), then stop what
+uses the drivers, load the new ones and start everything again:
+
+```sh
+systemctl --user stop openrazer-daemon.service
+sudo systemctl stop hyperflux-next-keeper.service hyperflux-next-bridge.service
+sudo modprobe -r razerkbd razermouse razerkraken razeraccessory
+sudo modprobe -a razerkbd razermouse razerkraken razeraccessory
+sudo systemctl start hyperflux-next-bridge.service hyperflux-next-keeper.service
+systemctl --user start openrazer-daemon.service
+```
+
+The keyboard and mouse on the receiver keep working meanwhile. Razer
+devices on a cable drop for a second. If `modprobe -r` says a module is in
+use, an app still has a device open, and a reboot is quicker than finding
+it.
 
 A setting can also keep a driver from loading, such as a
 `blacklist razermouse` line in `/etc/modprobe.d` or `modprobe.blacklist=` on

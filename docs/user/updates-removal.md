@@ -20,7 +20,7 @@ sudo systemctl restart hyperflux-next-bridge.service hyperflux-next-keeper.servi
 Then run `hyperfluxctl doctor`. Until the new bridge runs, it reports
 [HFX-214](troubleshooting.md#hfx-214). When an update brings new OpenRazer
 drivers, Doctor reports [HFX-401](troubleshooting.md#hfx-401) until you
-reboot.
+reboot or load them yourself.
 
 ## Going back one version
 

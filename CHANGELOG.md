@@ -24,6 +24,7 @@ is enough. Doctor reports HFX-214 until the new bridge runs.
   the tested and checked devices no longer need Synapse for that.
 - Six codes, HFX-113 to HFX-118, say why pairing didn't start or finish.
 - The guide has a page on pairing.
+- HFX-401 has a way to load the new drivers without a reboot.
 
 ### Changed
 
