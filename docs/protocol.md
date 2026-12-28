@@ -666,6 +666,13 @@ a keyboard, as in Synapse. On the HyperFlux V2, unpairing the DeathStalker
 V2 Pro TKL emptied its slot (00:bf read `00 ffff`), and the keyboard went
 dark until it was paired again. The same two errors keep it from starting.
 
+After an `unpair`, or a `pair` that ended `done`, the bridge reads the
+paired slots again. The answer to the call doesn't wait for that. A newly
+paired device joins the receiver's `devices`, and an unpaired one leaves
+them once its slot is empty. Each change raises the snapshot's `revision`.
+A read the receiver leaves unanswered is repeated every second, up to five
+in all.
+
 Result `PairingResult`:
 
 | Field | Type | |

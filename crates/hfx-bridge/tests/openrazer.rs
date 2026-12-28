@@ -10,10 +10,12 @@ use hfx_bridge::uhid::{self, Written};
 use hfx_proto::client::Client;
 use hfx_proto::devices::Command;
 use hfx_proto::messages::{
-    Charge, DeviceInfo, Lane, OpenRazerState, Slot, Snapshot, TransactOutcome,
+    Charge, DeviceInfo, Lane, OpenRazerState, Pairing, PairingResult, PairingStep, Slot, Snapshot,
+    TransactOutcome,
 };
 use hfx_proto::openrazer::{DESCRIPTOR, Uncertainty, envelope, parse_envelope};
 use hfx_proto::report::{self, Report};
+use hfx_proto::rpc::Call;
 use std::os::unix::net::UnixDatagram;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -832,6 +834,27 @@ fn keyboard_back_at_once() {
     );
     assert_eq!(rig.serial_reads(Lane::Keyboard), reads + 1);
     assert_eq!(again.phys(), keyboard.phys());
+}
+
+#[test]
+fn unpaired_keyboard_goes() {
+    let rig = Rig::new();
+    let keyboard = rig.device(0x0296);
+    let mut c = rig.h.client(&["pairing"]);
+    let unpair = Pairing {
+        receiver_id: c.snapshot().unwrap().receivers[0].receiver_id.clone(),
+        step: PairingStep::Unpair,
+        product_id: Some(0x0296),
+        kind: None,
+    };
+    let call = Call::Pairing(unpair);
+    let _: PairingResult = c.call(call, Duration::from_secs(5)).unwrap();
+    assert_eq!(keyboard.recv(3000), Some(Written::Destroy));
+    // Its serial isn't asked for again. Sleeping, it would be every 100 ms
+    // at first.
+    let sent = rig.h.sim.unrouted(0).len();
+    std::thread::sleep(Duration::from_millis(700));
+    assert_eq!(rig.h.sim.unrouted(0).len(), sent);
 }
 
 #[test]

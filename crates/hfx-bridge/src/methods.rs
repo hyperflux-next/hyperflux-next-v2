@@ -767,7 +767,7 @@ impl Bridge {
                 // With nothing running, looking for a mouse is stopped, as
                 // Synapse's cancel does.
                 let run = running.map_or((Kind::Mouse, None), |(_, k, pair)| (k, pair));
-                let asker = Origin::PairingStop(Some((conn.id, id.clone(), PairingEnd::Stopped)));
+                let asker = Origin::PairingStop(Some((conn.id, id.clone(), None)));
                 if !self.pairing_send(rx, false, run, asker) {
                     return error(conn, &id, ErrorCode::NothingSent);
                 }
@@ -779,7 +779,7 @@ impl Bridge {
                 return;
             }
             (PairingStep::Unpair, Some(pid), None) if devices::pairable(pid) && busy.is_none() => {
-                let asker = Origin::PairingStop(Some((conn.id, id.clone(), PairingEnd::Done)));
+                let asker = Origin::PairingStop(Some((conn.id, id.clone(), Some(pid))));
                 let request = devices::unpair_command(pid);
                 let wait = crate::wire::FIRST_GET_DELAY_US;
                 if self
@@ -853,25 +853,28 @@ impl Bridge {
     pub(crate) fn pairing_stopped(
         &mut self,
         rx: u64,
-        asker: Option<(u64, RequestId, PairingEnd)>,
+        asker: Option<(u64, RequestId, Option<u16>)>,
         result: Result<Report, Failure>,
     ) {
         let answer = result.ok();
         let status = answer.map(|a| a[report::STATUS]);
         let said = status.map_or("no answer".into(), |s| format!("status {s:02x}"));
-        let unpair = matches!(asker, Some((_, _, PairingEnd::Done)));
-        let what = if unpair { "unpair" } else { "stop" };
+        let unpaired = asker.as_ref().and_then(|(.., pid)| *pid);
+        let what = unpaired.map_or("stop", |_| "unpair");
         self.pairing_log(rx, &format!("{what}: {said}"));
-        let Some((conn_id, id, end)) = asker else {
+        // Whatever the answer: it may have got lost.
+        if let Some(pid) = unpaired {
+            self.slots_changed(rx, pid, false);
+        }
+        let Some((conn_id, id, _)) = asker else {
             return;
         };
-        let taken = status == Some(report::STATUS_SUCCESS);
         if let Some(conn) = self.conns.get_mut(&conn_id) {
             conn.parked = None;
-            let end = if unpair && !taken {
-                PairingEnd::Refused
-            } else {
-                end
+            let end = match status {
+                _ if unpaired.is_none() => PairingEnd::Stopped,
+                Some(report::STATUS_SUCCESS) => PairingEnd::Done,
+                _ => PairingEnd::Refused,
             };
             let result = PairingResult {
                 end,
@@ -952,6 +955,9 @@ impl Bridge {
             self.release_internal(rx, lane, &Holder::Pairing);
         }
         self.pairing_log(rx, &format!("ended, {end:?}"));
+        if let (PairingEnd::Done, Some(pid)) = (end, run.pair) {
+            self.slots_changed(rx, pid, true);
+        }
     }
 }
 

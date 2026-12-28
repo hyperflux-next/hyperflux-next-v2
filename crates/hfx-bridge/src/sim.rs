@@ -154,6 +154,8 @@ struct SimReceiver {
     port: usize,
     generation: Option<u64>,
     lanes: [Option<SimDevice>; 2],
+    /// The devices an unpair took from their lanes.
+    unpaired: [Option<SimDevice>; 2],
     // The control endpoint.
     last_answer: Report,
     /// The next answer, when it is ready, and whether it's busy until then.
@@ -169,8 +171,9 @@ struct SimReceiver {
     locked: bool,
     /// Where the pairing inventory's marker is, if it has one.
     marker: Option<usize>,
-    /// Requests whose transaction id names no lane. Of these the paired-slots
-    /// query alone gets an answer.
+    /// Requests whose transaction id names no lane, or one without a device.
+    /// Of these the paired-slots query and the pairing commands alone get an
+    /// answer.
     unrouted: Vec<Report>,
     /// Whether it answers that query.
     slots: bool,
@@ -233,6 +236,7 @@ impl SimReceiver {
                 // send the receiver's reports about them.
                 let pairing = [0x41, 0x42, 0x46].contains(&wire[7]);
                 if tx & 0x7f == 0x08 && wire[report::CLASS] == 0 && pairing {
+                    self.pair(wire);
                     let mut answer = *wire;
                     answer[report::STATUS] = report::STATUS_SUCCESS;
                     self.pending = Some((Instant::now() + ANSWER_AFTER[0], answer, false));
@@ -240,6 +244,9 @@ impl SimReceiver {
                 return Ok(());
             }
         };
+        if self.lanes[lane].is_none() {
+            self.unrouted.push(*wire);
+        }
         let deaf = self
             .pointer_answered
             .is_some_and(|at| at.elapsed() < self.deaf_after_pointer);
@@ -279,14 +286,30 @@ impl SimReceiver {
         Ok(self.last_answer)
     }
 
+    /// An unpair empties the device's slot, and a pair fills it again.
+    fn pair(&mut self, wire: &Report) {
+        let args = &wire[report::ARGS..];
+        let (from, to, pid) = match wire[report::COMMAND] {
+            0x42 => (&mut self.lanes, &mut self.unpaired, &args[..2]),
+            0x41 if args[0] == 1 => (&mut self.unpaired, &mut self.lanes, &args[1..3]),
+            _ => return,
+        };
+        for (from, to) in from.iter_mut().zip(to) {
+            if from.as_ref().is_some_and(|d| d.pid.to_be_bytes() == pid) {
+                *to = from.take();
+            }
+        }
+    }
+
     /// As the tested receiver answers 00:bf: two slots, each with
-    /// whether its device is connected (here: awake) and its product id.
+    /// whether its device is connected (here: awake) and its product id,
+    /// ffff when it's empty.
     fn slots(&self, wire: &Report) -> Report {
         let mut r = *wire;
         r[report::STATUS] = report::STATUS_SUCCESS;
         r[report::ARGS] = 2;
         for (i, d) in self.lanes.iter().enumerate() {
-            let (on, pid) = d.as_ref().map_or((false, 0), |d| (!d.asleep, d.pid));
+            let (on, pid) = d.as_ref().map_or((false, 0xffff), |d| (!d.asleep, d.pid));
             let at = report::ARGS + 1 + 3 * i;
             r[at] = u8::from(on);
             r[at + 1..at + 3].copy_from_slice(&pid.to_be_bytes());
@@ -454,6 +477,7 @@ impl Sim {
                     Some(SimDevice::new(MOUSE_PID, port)),
                     Some(SimDevice::new(KEYBOARD_PID, port)),
                 ],
+                unpaired: [None, None],
                 last_answer: [0; REPORT_LEN],
                 pending: None,
                 fail_set: None,

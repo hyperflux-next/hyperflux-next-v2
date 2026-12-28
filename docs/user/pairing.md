@@ -72,8 +72,9 @@ hyperfluxctl pair unpair 0296
 ```
 
 The keyboard goes dark and stops typing until you pair it again or plug in
-its cable. To put another mouse or keyboard in a slot, unpair the old one
-first. I have not tried pairing one into a slot that is taken.
+its cable, and `hyperfluxctl devices` stops listing it. To put another
+mouse or keyboard in a slot, unpair the old one first. I have not tried
+pairing one into a slot that is taken.
 
 ## If it fails
 

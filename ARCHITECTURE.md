@@ -761,6 +761,11 @@ slots are silent, the identity comes from the pairing inventory. A passive
 identity report also works. A different product id on a lane replaces the device: the old one's
 route, lease, battery and virtual devices go, and the new one starts fresh.
 
+The bridge reads the slots again after a pair or an unpair. A slot that is
+empty after an unpair clears its lane. At any other time an empty slot
+changes nothing: we haven't measured how soon after a pair the receiver
+fills one, and the new device may have spoken by then.
+
 A status report on a lane without an identity gets a stand-in device, with
 product id 0 and a battery but no route. Once the receiver names the
 device, the named device takes over the stand-in's reading.

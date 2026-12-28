@@ -30,8 +30,8 @@ use hfx_proto::devices::{self, ChargeDecoder, Tier};
 use hfx_proto::errors::ErrorCode;
 use hfx_proto::ids::{ReceiverId, ReportHex, RequestId, lower_hex};
 use hfx_proto::messages::{
-    Bench, BenchSample, CaptureKind, CaptureLane, CaptureSource, Exchanges, Lane, PairingEnd,
-    Presence, ReceiverInfo, Route, RouteAccess, Transact,
+    Bench, BenchSample, CaptureKind, CaptureLane, CaptureSource, Exchanges, Lane, Presence,
+    ReceiverInfo, Route, RouteAccess, Transact,
 };
 use hfx_proto::openrazer::Contract;
 use hfx_proto::report::{self, Report};
@@ -115,9 +115,9 @@ pub(crate) enum Origin {
     Slots(usize),
     /// A look or pair started by the call parked on this connection.
     PairingStart(u64),
-    /// A stop or unpair, and the call waiting for its answer with how it
-    /// ends when the receiver takes it.
-    PairingStop(Option<(u64, RequestId, PairingEnd)>),
+    /// A stop or unpair, and the call waiting for its answer with the
+    /// product it unpairs.
+    PairingStop(Option<(u64, RequestId, Option<u16>)>),
     Uhid {
         live: u64,
     },
@@ -629,15 +629,25 @@ impl Bridge {
         }
     }
 
+    /// A pair or an unpair has ended, so the slots are read again.
+    pub(crate) fn slots_changed(&mut self, key: u64, product_id: u16, paired: bool) {
+        if let Some(r) = self.receivers.get_mut(&key) {
+            r.slots.due = Some(self.now);
+            r.slots.expected = Some((product_id, paired, state::PAIRED_READS));
+        }
+    }
+
     fn slots_done(&mut self, key: u64, step: usize, reply: Option<Report>) {
         let Some(r) = self.receivers.get_mut(&key) else {
             return;
         };
         r.slots.running = false;
-        let Some(lanes) = reply.as_ref().and_then(wire::slots) else {
-            if step + 1 < wire::SLOT_QUERIES.len() {
-                return self.slot_query(key, step + 1);
-            }
+        let lanes = reply.as_ref().and_then(wire::slots);
+        if lanes.is_none() && step + 1 < wire::SLOT_QUERIES.len() {
+            return self.slot_query(key, step + 1);
+        }
+        let unpaired = r.slots.check(lanes, self.now);
+        let Some(lanes) = lanes else {
             if !std::mem::replace(&mut r.slots.settled, true) {
                 eprintln!(
                     "receiver {}: its paired slots can't be read; going by the pairing inventory",
@@ -651,6 +661,13 @@ impl Bridge {
             eprintln!("receiver {}: devices named by its paired slots", r.id);
         }
         (r.slots.lanes, r.slots.named, r.slots.settled) = (lanes, true, true);
+        // An empty slot takes its device along only after an unpair. Just
+        // after a pair it may not show the new one yet.
+        let rx_id = r.id.clone();
+        let emptied = [0, 1].map(|i| r.lanes[i].take_if(|_| unpaired && lanes[i].is_none()));
+        for old in emptied.into_iter().flatten() {
+            self.device_gone(key, old, &rx_id);
+        }
         self.name_lanes(key, lanes.map(|s| s.map(|s| s.product_id)), Source::Slots);
     }
 

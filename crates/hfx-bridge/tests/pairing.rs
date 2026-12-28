@@ -131,14 +131,10 @@ fn stops() {
     assert_eq!(result.code.unwrap().as_str(), "HFX-116");
     let receiver_id = c.snapshot().unwrap().receivers[0].receiver_id.clone();
     let mut gone = UnixStream::connect(&h.socket).unwrap();
-    let features = json!({"required_features": ["pairing"], "optional_features": []});
-    let mut hello = json!({"client_id": "gone", "client_name": "Gone"});
-    hello["min_version"] = json!(1);
-    hello["max_version"] = json!(1);
-    hello
-        .as_object_mut()
-        .unwrap()
-        .extend(features.as_object().unwrap().clone());
+    let hello = json!({
+        "client_id": "gone", "client_name": "Gone", "min_version": 1, "max_version": 1,
+        "required_features": ["pairing"], "optional_features": [],
+    });
     let params = json!({"receiver_id": receiver_id, "step": "look", "kind": "mouse"});
     for (id, method, params) in [("1", "hello", hello), ("2", "pairing", params)] {
         let request = json!({"id": id, "method": method, "params": params});
@@ -191,14 +187,16 @@ fn refused() {
     assert_eq!(looking.join().unwrap().end, PairingEnd::TimedOut);
 }
 
+/// The product ids in the snapshot.
+fn listed(c: &mut Client) -> Vec<u16> {
+    let devices = &c.snapshot().unwrap().receivers[0].devices;
+    devices.iter().map(|d| d.product_id).collect()
+}
+
 #[test]
 fn unpairs() {
     let h = Harness::start();
     let mut c = client(&h);
-    let unpaired = ask(&mut c, PairingStep::Unpair, Some(0x0296)).unwrap();
-    assert_eq!(unpaired.end, PairingEnd::Done);
-    assert_eq!(unpaired.answer.unwrap().bytes()[0], report::STATUS_SUCCESS);
-    assert_eq!(commands(&h.sim), [unpair_command(0x0296)]);
     // Not while an app holds a device, and not a device the list lacks.
     let keyboard = token(&mut c, Lane::Keyboard);
     let lease = common::lease(&mut c, &keyboard);
@@ -207,5 +205,34 @@ fn unpairs() {
     c.release_lease(&lease).unwrap();
     let error = ask(&mut c, PairingStep::Unpair, Some(0x1234)).unwrap_err();
     assert_eq!(error.code(), Some("HFX-115"));
-    assert_eq!(commands(&h.sim).len(), 1);
+    assert!(commands(&h.sim).is_empty());
+
+    let unpaired = ask(&mut c, PairingStep::Unpair, Some(0x0296)).unwrap();
+    assert_eq!(unpaired.end, PairingEnd::Done);
+    assert_eq!(unpaired.answer.unwrap().bytes()[0], report::STATUS_SUCCESS);
+    assert_eq!(commands(&h.sim)[0], unpair_command(0x0296));
+    // The keyboard goes, and its battery too.
+    wait_for(5, || listed(&mut c) == [0x00cd]);
+    wait_for(5, || h.shown(0, Lane::Keyboard).is_none());
+    // Paired again, it's back before it says anything.
+    let pair = pairing_command(true, Kind::Keyboard, Some(0x0296));
+    let sent = answer_later(&h.sim, pair, &[0x09, 0x36, 0x02]);
+    let result = ask(&mut c, PairingStep::Pair, Some(0x0296)).unwrap();
+    sent.join().unwrap();
+    assert_eq!(result.end, PairingEnd::Done);
+    wait_for(5, || listed(&mut c) == [0x00cd, 0x0296]);
+    token(&mut c, Lane::Keyboard);
+}
+
+#[test]
+fn slots_read_until_answered() {
+    let h = Harness::start();
+    let mut c = client(&h);
+    h.sim.set_slots(0, false);
+    ask(&mut c, PairingStep::Unpair, Some(0x0296)).unwrap();
+    // Two reads, one per query, and no answer.
+    wait_for(5, || h.sim.unrouted(0).len() == 4);
+    assert_eq!(listed(&mut c), [0x00cd, 0x0296]);
+    h.sim.set_slots(0, true);
+    wait_for(5, || listed(&mut c) == [0x00cd]);
 }
