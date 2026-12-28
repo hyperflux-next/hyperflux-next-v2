@@ -264,7 +264,8 @@ The receiver looked, and no mouse (or keyboard) answered. Check these:
 
 - the device was awake: a sleeping mouse isn't found, even on the
   receiver, so move it right before you look
-- for a keyboard, a key was held down for the whole look
+- for a keyboard, you pressed a key again and again during the whole look
+  (one held down may not wake it)
 - the switch is on 2.4 GHz, not off and not on Bluetooth
 - the cable is out, and so is the device's own dongle
 - the device is on the receiver or right next to it
@@ -275,7 +276,7 @@ The receiver looked, and no mouse (or keyboard) answered. Check these:
 
 The receiver waited a minute, and the device never answered. Look for it
 first with `hyperfluxctl pair look mouse` or `keyboard`, then pair it
-straight away, still holding the key if it's a keyboard. If the look finds
+straight away, still tapping a key if it's a keyboard. If the look finds
 nothing, go through the list under [HFX-116](#hfx-116).
 
 ### HFX-118

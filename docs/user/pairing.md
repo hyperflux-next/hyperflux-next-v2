@@ -39,14 +39,16 @@ Run that command. When it says `paired`, move the mouse and check that
 
 ## Pair a keyboard
 
-Hold one of the keyboard's keys down while the receiver looks. Shift is a
-good one, it types nothing.
+Press one of the keyboard's keys again and again, about twice a second,
+while the receiver looks. Shift is a good one, it types nothing. Don't just
+hold it: mine slept through three looks that way, and tapping Shift got it
+found on the first one.
 
 ```sh
 hyperfluxctl pair look keyboard
 ```
 
-Then run the command from the last line, still holding the key.
+Then run the command from the last line and press the key a few more times.
 
 With only one keyboard you cannot type once its cable is off. Enter both
 steps while the cable is still in, with your keyboard's id at the end (the
@@ -58,7 +60,7 @@ sleep 15; hyperfluxctl pair look keyboard && hyperfluxctl pair 0296
 ```
 
 You then have 15 seconds to pull the cable, set the switch to 2.4 GHz and
-hold Shift.
+start tapping Shift.
 
 On mine that line took 25 seconds. After a look without a pair, a keyboard
 that was connected can stay dark. Press a key and it comes back.

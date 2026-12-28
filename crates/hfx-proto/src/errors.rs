@@ -262,8 +262,8 @@ pub const CATALOG: &[CatalogEntry] = &[
         "HFX-116",
         W,
         "The receiver looked, but found no device.",
-        "Only a device that's awake shows up: a mouse that has just moved, or a keyboard with a key held down.",
-        "Wake it first: move the mouse, or hold a key down while the receiver looks. It also has to be set to 2.4 GHz and near the receiver, with its cable and its own dongle unplugged.",
+        "Only a device that's awake shows up: a mouse that moves, or a keyboard you press keys on.",
+        "Wake it first: move the mouse, or press a key again and again while the receiver looks. Holding it down may not be enough. It also has to be set to 2.4 GHz and near the receiver, with its cable and its own dongle unplugged.",
         "Look again and check that hyperfluxctl names the device.",
     ),
     entry(
