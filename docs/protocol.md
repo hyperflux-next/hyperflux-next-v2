@@ -632,8 +632,9 @@ pair adds the device's wireless product id, high byte first. For a
 keyboard, Synapse sets the transaction id's high bit (`88` in place of
 `08`), and the bridge does the same. Looks on `08` never found the
 keyboard. Like the probes above, they go to the receiver itself. On the
-HyperFlux V2, looking took 10 s and found the Basilisk V3 Pro 35K, and
-pairing it again took 4 s. Pairing the keyboard hasn't been tried.
+HyperFlux V2 a look took 10 s. It found the Basilisk V3 Pro 35K, and
+pairing it again took 4 s. Once unpaired, the DeathStalker V2 Pro TKL was
+found on `88` with Shift held down, and paired in 3 s.
 
 Params:
 
@@ -658,11 +659,12 @@ none does, and answers once the receiver has. The call waiting for that step
 gets `stopped`.
 
 `unpair` sends `08 00:42 2` with the device's wireless id, high byte
-first, and answers `done` once the receiver takes it. A paired keyboard
-rejoins the receiver without searching, and a look didn't find it. Once
-unpaired it should search, so a look can find it. It won't start while a
-client holds a lease or a step runs (HFX-106). Unpair hasn't been tried
-on a real receiver yet.
+first, and answers `done` once the receiver takes it. It stays on `08` for
+a keyboard, as in Synapse. A paired keyboard rejoins the receiver without
+searching, and a look can't find it until it's unpaired. On the HyperFlux
+V2, unpairing the DeathStalker V2 Pro TKL emptied its slot (00:bf read
+`00 ffff`), and the keyboard went dark until it was paired again. It
+won't start while a client holds a lease or a step runs (HFX-106).
 
 Result `PairingResult`:
 

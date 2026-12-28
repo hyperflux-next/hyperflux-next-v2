@@ -275,7 +275,7 @@ A look with a keyboard's id, such as
 .BR "pair look 0296" ,
 looks for a keyboard, and without one for a mouse.
 A paired keyboard rejoins the receiver without searching, so a look
-doesn't find it.
+doesn't find it until it's unpaired.
 A mouse lying on the HyperFlux V2 is found anyway.
 It waits until the receiver says the step ended, 65 s at most, then prints
 how it ended, the receiver's answer and its reports about the step.
@@ -284,10 +284,13 @@ The devices on the receiver may drop for a moment and come back while it
 looks.
 The device to pair has to be on, near the receiver, with no cable and no
 other receiver.
+Synapse also asks for a key held down on it while it looks and pairs.
 It won't start while an application controls the mouse or the keyboard.
-Tried on the HyperFlux V2 with the Basilisk V3 Pro 35K: looking found it,
-and pairing it again worked.
-Unpair and the keyboard haven't been tried.
+Tried on the HyperFlux V2: looking found the Basilisk V3 Pro 35K, and
+pairing it again worked.
+The DeathStalker V2 Pro TKL was unpaired, then found by
+.B pair look 0296
+with Shift held down, and paired again in 3 s.
 .TP
 \fBreport\fR [\fB\-\-seconds\fR \fIn\fR] [\fB\-\-output\fR \fIpath\fR]
 Makes one complete device report in a single JSON file, to send with a
