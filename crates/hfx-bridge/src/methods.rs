@@ -12,8 +12,8 @@ use crate::transport::{Failure, Uncertain};
 use hfx_proto::devices::{self, CommandRefusal, Kind};
 use hfx_proto::errors::{ErrorCode, rpc_error_with};
 use hfx_proto::ids::{
-    ComponentVersion, HexBytes, LeaseId, MonotonicMs, ReportHex, RequestId, RouteToken, Sequence,
-    ServerInstanceId,
+    ComponentVersion, ErrorCodeText, HexBytes, LeaseId, MonotonicMs, ReportHex, RequestId,
+    RouteToken, Sequence, ServerInstanceId,
 };
 use hfx_proto::messages::{
     AcquireLease, Bench, BenchOutcome, BenchQuery, BenchResult, BenchSample, Capture, CaptureKind,
@@ -59,6 +59,20 @@ fn not_sent(code: ErrorCode) -> TransactResult {
         response: None,
         code: Some(code.text()),
     }
+}
+
+/// What to tell the user about how a pairing step ended. A look's last
+/// report counts the devices it found.
+fn pairing_code(end: PairingEnd, look: bool, events: &[HexBytes]) -> Option<ErrorCodeText> {
+    let last = events.last().map(HexBytes::as_slice);
+    let code = match (end, last) {
+        (PairingEnd::Done, Some([_, 0x37, 2, 0, ..])) => ErrorCode::NothingFound,
+        (PairingEnd::TimedOut, _) if look => ErrorCode::NothingFound,
+        (PairingEnd::TimedOut, _) => ErrorCode::PairingTimedOut,
+        (PairingEnd::Refused, _) => ErrorCode::PairingRefused,
+        _ => return None,
+    };
+    Some(code.text())
 }
 
 fn sample(result: Result<Report, Failure>, gets: u8, elapsed_us: u32) -> BenchSample {
@@ -734,7 +748,11 @@ impl Bridge {
         // An app's lease keeps them, the bridge's own and OpenRazer's don't.
         let holder = |lane| self.leases.on_device(rx, lane).map(|l| &l.holder);
         let held = LANES.map(|l| matches!(holder(l), Some(Holder::Client { .. })));
-        let busy = held.contains(&true) || running.is_some();
+        let busy = if running.is_some() {
+            Some(ErrorCode::PairingRunning)
+        } else {
+            held.contains(&true).then_some(ErrorCode::PairingHeld)
+        };
         let pid = params.product_id.filter(|pid| devices::pairable(*pid));
         let looks = match params.kind {
             Some(DeviceKind::Mouse) => Some(Kind::Mouse),
@@ -760,7 +778,7 @@ impl Bridge {
                 }
                 return;
             }
-            (PairingStep::Unpair, Some(pid), None) if devices::pairable(pid) && !busy => {
+            (PairingStep::Unpair, Some(pid), None) if devices::pairable(pid) && busy.is_none() => {
                 let asker = Origin::PairingStop(Some((conn.id, id.clone(), PairingEnd::Done)));
                 let request = devices::unpair_command(pid);
                 let wait = crate::wire::FIRST_GET_DELAY_US;
@@ -774,13 +792,15 @@ impl Bridge {
                 self.pairing_log(rx, &format!("unpair 1532:{pid:04x}"));
                 return;
             }
-            (PairingStep::Unpair, Some(pid), None) if devices::pairable(pid) => {
-                return error(conn, &id, ErrorCode::Busy);
+            // Something is in the way, which is the answer below.
+            (PairingStep::Unpair, Some(_), None) if pid.is_some() => pid,
+            (PairingStep::Pair | PairingStep::Unpair, Some(_), None) => {
+                return error(conn, &id, ErrorCode::NotPairable);
             }
             _ => return error(conn, &id, ErrorCode::InvalidRequest),
         };
-        if busy {
-            return error(conn, &id, ErrorCode::Busy);
+        if let Some(code) = busy {
+            return error(conn, &id, code);
         }
         if !self.pairing_send(rx, true, (kind, pair), Origin::PairingStart(conn.id)) {
             return error(conn, &id, ErrorCode::NothingSent);
@@ -848,14 +868,16 @@ impl Bridge {
         let taken = status == Some(report::STATUS_SUCCESS);
         if let Some(conn) = self.conns.get_mut(&conn_id) {
             conn.parked = None;
+            let end = if unpair && !taken {
+                PairingEnd::Refused
+            } else {
+                end
+            };
             let result = PairingResult {
-                end: if unpair && !taken {
-                    PairingEnd::Refused
-                } else {
-                    end
-                },
+                end,
                 answer: answer.map(ReportHex::from_bytes),
                 events: Vec::new(),
+                code: pairing_code(end, false, &[]),
             };
             reply(conn, &id, &result);
         }
@@ -906,7 +928,7 @@ impl Bridge {
             return false;
         };
         self.pairing_send(rx, false, run, Origin::PairingStop(None));
-        self.pairing_end(conn_id, PairingEnd::Stopped);
+        self.pairing_end(conn_id, PairingEnd::TimedOut);
         true
     }
 
@@ -922,6 +944,7 @@ impl Bridge {
         let result = PairingResult {
             end,
             answer: run.answer.flatten(),
+            code: pairing_code(end, run.pair.is_none(), &run.events),
             events: run.events,
         };
         reply(conn, &run.id, &result);
@@ -929,5 +952,23 @@ impl Bridge {
             self.release_internal(rx, lane, &Holder::Pairing);
         }
         self.pairing_log(rx, &format!("ended, {end:?}"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pairing_codes() {
+        let code = |end, look| pairing_code(end, look, &[]).map(|c| c.as_str().to_owned());
+        assert_eq!(code(PairingEnd::Refused, true).as_deref(), Some("HFX-118"));
+        assert_eq!(code(PairingEnd::TimedOut, true).as_deref(), Some("HFX-116"));
+        assert_eq!(
+            code(PairingEnd::TimedOut, false).as_deref(),
+            Some("HFX-117")
+        );
+        assert_eq!(code(PairingEnd::Done, true), None);
+        assert_eq!(code(PairingEnd::Stopped, true), None);
     }
 }

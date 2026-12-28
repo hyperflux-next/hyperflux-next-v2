@@ -558,7 +558,7 @@ pub struct Pairing {
 pub enum PairingEnd {
     /// Looking ended, or the device paired.
     Done,
-    /// The receiver gave up waiting for the device.
+    /// The receiver gave up waiting for the device, or the bridge did.
     TimedOut,
     Stopped,
     /// The receiver didn't take the command.
@@ -573,6 +573,9 @@ pub struct PairingResult {
     pub answer: Option<ReportHex>,
     /// The receiver's reports about the step, as they came.
     pub events: Vec<HexBytes>,
+    /// Set when the step didn't get what was asked for.
+    #[serde(default)]
+    pub code: Option<ErrorCodeText>,
 }
 
 // ---------------------------------------------------------------- capture

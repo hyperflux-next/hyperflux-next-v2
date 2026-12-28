@@ -53,7 +53,9 @@ the serial, not the serial itself.
 Everything else comes from apps (OpenRazer, OpenRGB, `hyperfluxctl`).
 That means commands in the device's command list, and the fixed
 read-only queries of `bench` and `probe receiver`, which run when you ask
-and at no other time.
+and at no other time. `hyperfluxctl pair` has the bridge send the receiver
+its commands for looking, pairing and unpairing, and nothing else sends
+them.
 
 With Full, OpenRazer's lighting also reaches the devices through the
 keeper and the bridge. For Ripple and other effects that light the keys

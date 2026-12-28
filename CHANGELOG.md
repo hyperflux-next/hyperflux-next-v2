@@ -20,6 +20,10 @@ is enough. Doctor reports HFX-214 until the new bridge runs.
 - Apps can ask the other checked mice and keyboards what each button or
   key does.
 - `hyperfluxctl report` includes what each button or key does.
+- `hyperfluxctl pair` finds, pairs and unpairs a mouse or a keyboard, so
+  the tested and checked devices no longer need Synapse for that.
+- Six codes, HFX-113 to HFX-118, say why pairing didn't start or finish.
+- The guide has a page on pairing.
 
 ### Changed
 

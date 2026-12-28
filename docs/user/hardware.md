@@ -3,6 +3,8 @@
 HyperFlux Next V2 works with the Razer HyperFlux V2 receiver (USB
 `1532:00cf`) and the keyboards and mice paired to it.
 
+[Pairing](pairing.md) has the steps for a new one.
+
 The bridge treats each device according to the id it has through the
 receiver. A device it doesn't know is listed as `Unknown device 1532:xxxx`
 and left alone.

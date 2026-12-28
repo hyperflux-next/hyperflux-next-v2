@@ -649,11 +649,11 @@ Params:
 so in passive reports with id 0x05, or 0x09 for a keyboard, where 0x37 is
 about looking and 0x36 about pairing. The byte after it is the state: 1
 started, 2 ended or paired, 3 timed out, 4 stopped. The receiver gives up
-after 60 s. The bridge stops the step itself after 65 s, and when the
-connection closes. While the receiver looks, both devices go away for a
+after 60 s. The bridge stops the step itself after 65 s (`timed-out` too),
+and when the connection closes. While the receiver looks, both devices go away for a
 moment, so the bridge holds both leases (holder `Pairing`) until the step
-ends. A step won't start while a client holds either lease or another step
-runs on the receiver (HFX-106).
+ends. A step won't start while another one runs on the receiver (HFX-113)
+or a client holds either lease (HFX-114).
 
 `stop` stops the step that runs on the receiver, or looking for a mouse if
 none does, and answers once the receiver has. The call waiting for that step
@@ -664,8 +664,8 @@ first, and answers `done` once the receiver takes it. It stays on `08` for
 a keyboard, as in Synapse. A paired keyboard rejoins the receiver without
 searching, and a look can't find it until it's unpaired. On the HyperFlux
 V2, unpairing the DeathStalker V2 Pro TKL emptied its slot (00:bf read
-`00 ffff`), and the keyboard went dark until it was paired again. It
-won't start while a client holds a lease or a step runs (HFX-106).
+`00 ffff`), and the keyboard went dark until it was paired again. The
+same two errors keep it from starting.
 
 Result `PairingResult`:
 
@@ -674,10 +674,17 @@ Result `PairingResult`:
 | `end` | string | `done`, `timed-out`, `stopped` or `refused` |
 | `answer` | `ReportHex`, nullable | the receiver's answer to the command; null when none matched |
 | `events` | array of `HexBytes` | the 0x36 and 0x37 reports while the step ran, at most 16, each its first 16 bytes |
+| `code` | string, nullable | HFX-116, HFX-117 or HFX-118 when the step didn't get what was asked for |
 
-`refused` means the answer's status wasn't 0x02, or no answer matched. The
-bridge sends the stop then anyway. An unknown or read-only receiver gets
-HFX-109, and a missing or unknown `product_id` HFX-103.
+After state 2, a 0x37 report counts the devices it found and lists their
+product ids: `09 37 02 01 02 96` is one device, 0296. A count of 0 gives
+`done` with HFX-116. I haven't seen the receiver send one yet. A look that
+times out gets the same code.
+
+`refused` (HFX-118) means the answer's status wasn't 0x02, or no answer
+matched. The bridge sends the stop then anyway. An unknown or read-only
+receiver gets HFX-109. A `product_id` that isn't a tested or checked
+device's gets HFX-115, and one that's missing HFX-103.
 
 ## Error codes
 
@@ -693,13 +700,19 @@ under `hello`.
 | HFX-103 | The application sent a request HyperFlux Next V2 can't accept. | method before hello, second different hello, inverted version range, reused request id, report or command refused |
 | HFX-104 | Another connection is already using this client id. | hello |
 | HFX-105 | The application doesn't hold control of this device. | lease problems |
-| HFX-106 | HyperFlux Next V2 is busy and didn't start this operation. | lease limit, pairing while it can't start |
+| HFX-106 | HyperFlux Next V2 is busy and didn't start this operation. | lease limit |
 | HFX-107 | The receiver reconnected, so this device handle is out of date. | token from an ended generation |
 | HFX-108 | HyperFlux Next V2 can't control this device that way. | unknown or unqualified token, unsupported bench query |
 | HFX-109 | The receiver couldn't take the request, so nothing was sent. | route unavailable, receiver not writable or gone |
 | HFX-110 | The request may have reached the device, so HyperFlux Next V2 won't repeat it. | transact outcome `may-have-been-sent` |
 | HFX-111 | The request ran out of time before it could be sent. | transact timeout before sending |
 | HFX-112 | HyperFlux Next V2 stopped this operation because an internal check failed. | bug in the bridge |
+| HFX-113 | The receiver is already looking for a device or pairing one. | pairing while another step runs |
+| HFX-114 | An app controls the mouse or keyboard, so pairing didn't start. | pairing while a client holds a lease |
+| HFX-115 | HyperFlux Next V2 can't pair or unpair this device yet. | pairing with an unknown or listed `product_id` |
+| HFX-116 | The receiver looked, but found no device. | `code` of a look that found none or timed out |
+| HFX-117 | The receiver gave up waiting for the device. | `code` of a pair that timed out |
+| HFX-118 | The receiver didn't take the pairing command. | `code` of a step that ended `refused` |
 
 The full catalog, Doctor codes included, is in
 `crates/hfx-proto/src/errors.rs`. Each code is explained in

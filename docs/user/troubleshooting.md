@@ -237,6 +237,51 @@ Create a support bundle and [report it](#asking-for-help). Restarting the
 bridge (`sudo systemctl restart hyperflux-next-bridge.service`) usually
 gets things going again.
 
+### HFX-113
+
+The receiver does one look or pair at a time, and one is still running.
+Each ends after 65 seconds at most. `hyperfluxctl pair stop` ends it now.
+
+### HFX-114
+
+OpenRGB, Polychromatic or another app controls the mouse or the keyboard.
+Both can drop out for a moment while the receiver looks for a device, which
+would break off whatever the app is sending. `hyperfluxctl devices` names
+the app. Close it and run the command again.
+
+### HFX-115
+
+`hyperfluxctl pair` takes the wireless ids of tested and checked devices,
+such as `00cd`. Look yours up in the [hardware list](hardware.md), under
+"Through the receiver". The cable has another id, which won't work here.
+Devices marked listed can only be paired in Synapse for now.
+
+### HFX-116
+
+The receiver looked, and no mouse (or keyboard) answered. Check these:
+
+- the switch is on 2.4 GHz, not off and not on Bluetooth
+- the cable is out, and so is the device's own dongle
+- the device is on the receiver or right next to it
+- for a keyboard, a key was held down for the whole look
+
+A keyboard that is still paired with this receiver is never found. If
+`hyperfluxctl devices` lists it, unpair it first. [Pairing](pairing.md) has
+the steps.
+
+### HFX-117
+
+The receiver waited a minute, and the device never answered. Look for it
+first with `hyperfluxctl pair look mouse` or `keyboard`, then pair it
+straight away, still holding the key if it's a keyboard. If the look finds
+nothing, go through the list under [HFX-116](#hfx-116).
+
+### HFX-118
+
+The receiver refused the command or didn't answer it. Unplug the receiver,
+wait a few seconds, plug it back in and try again. If you get the code
+again, run `hyperfluxctl report` and [send me the file](#asking-for-help).
+
 ### HFX-201
 
 Doctor says "The HyperFlux Next V2 service isn't running." Start and
@@ -424,10 +469,12 @@ other ids, and HyperFlux Next V2 does not support them.
 
 ### HFX-212
 
-The receiver answers, but its list of paired devices is empty. Pair your
-keyboard or mouse with it the way Razer describes. If you have done that
-already, move or click the device and run Doctor again. A device that is
-paired with another receiver, or runs on its own dongle, is not listed.
+The receiver answers, but its list of paired devices is empty. Find yours
+with `hyperfluxctl pair look mouse` or `hyperfluxctl pair look keyboard`,
+as [pairing](pairing.md) describes. If you have paired it already, move or
+click the device and run Doctor again. A device that is paired with another
+receiver, or runs on its own dongle, is not listed. One empty slot is fine:
+Doctor reports this code when both are.
 
 ### HFX-213
 

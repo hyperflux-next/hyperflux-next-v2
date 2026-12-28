@@ -688,6 +688,21 @@ fn nothing_paired() {
 }
 
 #[test]
+fn one_slot_empty() {
+    // A mouse or a keyboard alone is no reason to say anything.
+    for gone in [0, 1] {
+        let machine = paired(|devices| drop(devices.remove(gone)));
+        assert!(machine.findings().is_empty(), "{:?}", machine.findings());
+        assert!(
+            machine
+                .status(&[])
+                .out
+                .contains("\nNext: no action required\n")
+        );
+    }
+}
+
+#[test]
 fn unsupported_devices() {
     let note = "Razer Basilisk V4 Pro isn't supported yet; it works, but apps can't control it.\n";
     // Next to a device that works it's worth a line, no more.

@@ -9,7 +9,9 @@
 use hfx_proto::errors::{ErrorCode, rpc_error, rpc_error_with};
 use hfx_proto::framing::{read_frame, write_frame};
 use hfx_proto::ids::{DeviceId, DeviceName, MonotonicMs, ReportHex};
-use hfx_proto::messages::{CaptureResult, DeviceInfo, DeviceKind, RouteList, Snapshot, Support};
+use hfx_proto::messages::{
+    CaptureResult, DeviceInfo, DeviceKind, PairingStep, RouteList, Snapshot, Support,
+};
 use hfx_proto::negotiation::negotiate;
 use hfx_proto::report;
 use hfx_proto::rpc::{Call, Request, decode_request, encode_error, encode_result};
@@ -226,7 +228,19 @@ fn answer(request: &Request, state: &Mutex<State>, features: &mut Vec<String>) -
             )
         }
         Call::ProbeReceiver(_) => fixture("probe-receiver-reply.json"),
-        Call::Pairing(_) => fixture("pairing-reply.json"),
+        Call::Pairing(p) => match p.kind {
+            // A mouse lies on the mat, and no keyboard is searching.
+            Some(DeviceKind::Mouse) => {
+                json!({"end": "done", "answer": null, "events": ["0537020100cd"]})
+            }
+            Some(_) => {
+                json!({"end": "done", "answer": null, "events": ["09370200"], "code": "HFX-116"})
+            }
+            None if p.step == PairingStep::Unpair => {
+                return encode_error(id, &rpc_error(ErrorCode::PairingHeld)).unwrap();
+            }
+            None => fixture("pairing-reply.json"),
+        },
         Call::Transact(p) => {
             // A mouse with three buttons and a keyboard with twelve keys,
             // each doing what it does out of the box.

@@ -577,6 +577,16 @@ fn pairs() {
     );
     assert_eq!((result.ok(), result.out), (0, expected));
     assert!(setup.bridge.log()[0].ends_with(" [pairing]"));
+
+    let result = setup.run(&["pair", "look", "mouse"]);
+    let found = "\nFound Razer Basilisk V3 Pro 35K. Pair it with: hyperfluxctl pair 00cd\n";
+    assert!(result.out.ends_with(found), "{}", result.out);
+    let result = setup.run(&["pair", "look", "keyboard"]);
+    let none = "\n[HFX-116] The receiver looked, but found no device.\nDo: Set the device to";
+    assert!(result.out.contains(none), "{}", result.out);
+    let error = setup.run(&["pair", "unpair", "0296"]).error();
+    assert!(error.contains("[HFX-114]"), "{error}");
+    assert!(error.contains("\nDo: Close the app"), "{error}");
 }
 
 #[test]

@@ -77,7 +77,7 @@ fn look_and_pair() {
     let sent = answer_later(&h.sim, look, &[0x09, 0x37, 0x02, 0x01, 0x02, 0x96]);
     let result = look_for(&mut c, DeviceKind::Keyboard).unwrap();
     sent.join().unwrap();
-    assert_eq!(result.end, PairingEnd::Done);
+    assert_eq!((result.end, result.code), (PairingEnd::Done, None));
     assert_eq!(result.answer.unwrap().bytes()[0], report::STATUS_SUCCESS);
     let events: Vec<_> = result
         .events
@@ -95,8 +95,16 @@ fn look_and_pair() {
     let result = ask(&mut c, PairingStep::Pair, Some(0x00cd)).unwrap();
     sent.join().unwrap();
     assert_eq!(result.end, PairingEnd::TimedOut);
+    assert_eq!(result.code.unwrap().as_str(), "HFX-117");
     // The looking report doesn't end a pair.
     assert_eq!(result.events.len(), 2);
+
+    let look = pairing_command(true, Kind::Mouse, None);
+    let sent = answer_later(&h.sim, look, &[0x05, 0x37, 0x02, 0x00]);
+    let result = look_for(&mut c, DeviceKind::Mouse).unwrap();
+    sent.join().unwrap();
+    assert_eq!(result.end, PairingEnd::Done);
+    assert_eq!(result.code.unwrap().as_str(), "HFX-116");
 }
 
 #[test]
@@ -119,7 +127,8 @@ fn stops() {
 
     // So does the bridge's limit, and a client that goes.
     let result = look_for(&mut c, DeviceKind::Mouse).unwrap();
-    assert_eq!(result.end, PairingEnd::Stopped);
+    assert_eq!(result.end, PairingEnd::TimedOut);
+    assert_eq!(result.code.unwrap().as_str(), "HFX-116");
     let receiver_id = c.snapshot().unwrap().receivers[0].receiver_id.clone();
     let mut gone = UnixStream::connect(&h.socket).unwrap();
     let features = json!({"required_features": ["pairing"], "optional_features": []});
@@ -151,7 +160,7 @@ fn refused() {
     let keyboard = token(&mut c, Lane::Keyboard);
     let lease = common::lease(&mut c, &keyboard);
     let error = look_for(&mut c, DeviceKind::Mouse).unwrap_err();
-    assert_eq!(error.code(), Some("HFX-106"));
+    assert_eq!(error.code(), Some("HFX-114"));
     c.release_lease(&lease).unwrap();
     // Not a device the list lacks, or none, and a look wants a kind alone.
     let (pair, look) = (PairingStep::Pair, PairingStep::Look);
@@ -162,20 +171,24 @@ fn refused() {
         (look, Some(0x0296)),
     ] {
         let error = ask(&mut c, step, pid).unwrap_err();
-        assert_eq!(error.code(), Some("HFX-103"));
+        let unknown = pid == Some(0x1234);
+        let code = if unknown { "HFX-115" } else { "HFX-103" };
+        assert_eq!(error.code(), Some(code));
     }
     assert!(commands(&h.sim).is_empty());
-    // An app can't take a device while it runs.
+    // One at a time, and an app can't take a device while it runs.
     let mut other = h.client(&["pairing", "native-routes"]);
     let token = token(&mut other, Lane::Pointer);
     let sim = h.sim.clone();
     let looking = thread::spawn(move || look_for(&mut c, DeviceKind::Mouse).unwrap());
     wait_for(5, || commands(&sim).len() == 1);
+    let error = look_for(&mut other, DeviceKind::Keyboard).unwrap_err();
+    assert_eq!(error.code(), Some("HFX-113"));
     let busy = other.acquire_lease(&token, LeaseDurationMs::new(30_000).unwrap());
     let busy = busy.unwrap();
     assert_eq!(busy.outcome, LeaseOutcome::Busy);
     assert_eq!(busy.holder.unwrap().as_str(), "Pairing");
-    assert_eq!(looking.join().unwrap().end, PairingEnd::Stopped);
+    assert_eq!(looking.join().unwrap().end, PairingEnd::TimedOut);
 }
 
 #[test]
@@ -190,9 +203,9 @@ fn unpairs() {
     let keyboard = token(&mut c, Lane::Keyboard);
     let lease = common::lease(&mut c, &keyboard);
     let error = ask(&mut c, PairingStep::Unpair, Some(0x0296)).unwrap_err();
-    assert_eq!(error.code(), Some("HFX-106"));
+    assert_eq!(error.code(), Some("HFX-114"));
     c.release_lease(&lease).unwrap();
     let error = ask(&mut c, PairingStep::Unpair, Some(0x1234)).unwrap_err();
-    assert_eq!(error.code(), Some("HFX-103"));
+    assert_eq!(error.code(), Some("HFX-115"));
     assert_eq!(commands(&h.sim).len(), 1);
 }
