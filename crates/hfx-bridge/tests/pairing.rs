@@ -49,7 +49,7 @@ fn answer_later(sim: &Sim, command: Report, said: &'static [u8]) -> thread::Join
     let sim = sim.clone();
     thread::spawn(move || {
         wait_for(5, || commands(&sim).contains(&command));
-        sim.report(0, &[0x05, 0x37, 0x01]);
+        sim.report(0, &[said[0], 0x37, 0x01]);
         sim.report(0, said);
     })
 }
@@ -60,7 +60,7 @@ fn look_and_pair() {
     let mut c = client(&h);
     // A keyboard's look goes to the keyboard's slot.
     let look = pairing_command(true, Kind::Keyboard, None);
-    let sent = answer_later(&h.sim, look, &[0x05, 0x37, 0x02, 0x01, 0x02, 0x96]);
+    let sent = answer_later(&h.sim, look, &[0x09, 0x37, 0x02, 0x01, 0x02, 0x96]);
     let result = ask(&mut c, PairingStep::Look, Some(0x0296)).unwrap();
     sent.join().unwrap();
     assert_eq!(result.end, PairingEnd::Done);
@@ -70,7 +70,7 @@ fn look_and_pair() {
         .iter()
         .map(|e| e.as_slice().to_vec())
         .collect();
-    assert_eq!(events, [vec![5, 0x37, 1], vec![5, 0x37, 2, 1, 2, 0x96]]);
+    assert_eq!(events, [vec![9, 0x37, 1], vec![9, 0x37, 2, 1, 2, 0x96]]);
     // Both devices are free again.
     let keyboard = token(&mut c, Lane::Keyboard);
     let lease = common::lease(&mut c, &keyboard);

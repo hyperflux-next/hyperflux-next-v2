@@ -860,7 +860,8 @@ impl Bridge {
     /// A report about looking (05 37) or pairing (05 36), then its state:
     /// 1 started, 2 ended or paired, 3 timed out, 4 stopped.
     pub(crate) fn pairing_report(&mut self, rx: u64, head: &[u8]) {
-        let [0x05, event @ (0x36 | 0x37), state, ..] = *head else {
+        // 0x05 on the mouse's slot, 0x09 on the keyboard's.
+        let [0x05 | 0x09, event @ (0x36 | 0x37), state, ..] = *head else {
             return;
         };
         self.pairing_log(rx, &format!("report {}", hfx_proto::ids::lower_hex(head)));
