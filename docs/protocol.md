@@ -664,7 +664,8 @@ gets `stopped`.
 first, and answers `done` once the receiver takes it. It stays on `08` for
 a keyboard, as in Synapse. On the HyperFlux V2, unpairing the DeathStalker
 V2 Pro TKL emptied its slot (00:bf read `00 ffff`), and the keyboard went
-dark until it was paired again. The same two errors keep it from starting.
+dark until it was paired again. Unpairing it a second time got status
+0x03, which ends `refused`. The same two errors keep it from starting.
 
 After an `unpair`, or a `pair` that ended `done`, the bridge reads the
 paired slots again. The answer to the call doesn't wait for that. A newly
@@ -688,7 +689,9 @@ the HyperFlux V2 sends a count of 0 after the same 10 s, and the step ends
 `done` with HFX-116. A look that times out gets the same code.
 
 `refused` (HFX-118) means the answer's status wasn't 0x02, or no answer
-matched. The bridge sends the stop then anyway. An unknown or read-only
+matched and the receiver didn't report the start either. The bridge sends
+the stop then anyway. On the HyperFlux V2, 2 of 60 looks and pairs started
+without an answer. Those go on, with `answer` null. An unknown or read-only
 receiver gets HFX-109. A `product_id` that isn't a tested or checked
 device's gets HFX-115, and one that's missing HFX-103.
 

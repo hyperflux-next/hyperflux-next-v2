@@ -278,9 +278,13 @@ nothing, go through the list under [HFX-116](#hfx-116).
 
 ### HFX-118
 
-The receiver refused the command or didn't answer it. Unplug the receiver,
-wait a few seconds, plug it back in and try again. If you get the code
-again, run `hyperfluxctl report` and [send me the file](#asking-for-help).
+The receiver refused the command or didn't answer it. If you were
+unpairing, check `hyperfluxctl devices` first: mine also refuses to unpair
+a keyboard that is already unpaired.
+
+Otherwise unplug the receiver, wait a few seconds, plug it back in and try
+again. If you get the code again, run `hyperfluxctl report` and
+[send me the file](#asking-for-help).
 
 ### HFX-201
 

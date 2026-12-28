@@ -175,8 +175,8 @@ struct SimReceiver {
     /// Of these the paired-slots query and the pairing commands alone get an
     /// answer.
     unrouted: Vec<Report>,
-    /// Whether it answers that query.
-    slots: bool,
+    /// Whether it answers them.
+    answers: bool,
     /// A keyboard request this soon after the pointer's answer was read
     /// goes nowhere.
     deaf_after_pointer: Duration,
@@ -228,7 +228,7 @@ impl SimReceiver {
             tx => {
                 self.unrouted.push(*wire);
                 let query = (wire[report::CLASS], wire[report::COMMAND]) == (0x00, 0xbf);
-                if self.slots && query && [0x08, 0x88, 0x3f].contains(&tx) {
+                if self.answers && query && [0x08, 0x88, 0x3f].contains(&tx) {
                     self.pending =
                         Some((Instant::now() + ANSWER_AFTER[0], self.slots(wire), false));
                 }
@@ -239,7 +239,8 @@ impl SimReceiver {
                     self.pair(wire);
                     let mut answer = *wire;
                     answer[report::STATUS] = report::STATUS_SUCCESS;
-                    self.pending = Some((Instant::now() + ANSWER_AFTER[0], answer, false));
+                    let ready = Instant::now() + ANSWER_AFTER[0];
+                    self.pending = self.answers.then_some((ready, answer, false));
                 }
                 return Ok(());
             }
@@ -486,7 +487,7 @@ impl Sim {
                 locked: false,
                 marker: Some(wire::INVENTORY_MARKER),
                 unrouted: Vec::new(),
-                slots: true,
+                answers: true,
                 deaf_after_pointer: Duration::ZERO,
                 pointer_answered: None,
             });
@@ -690,9 +691,9 @@ impl Sim {
             .unwrap_or_default()
     }
 
-    /// Whether the receiver answers the paired-slots query.
+    /// Whether the receiver answers requests for itself.
     pub fn set_slots(&self, receiver: usize, answers: bool) {
-        self.with(receiver, |r| r.slots = answers);
+        self.with(receiver, |r| r.answers = answers);
     }
 
     /// Moves the inventory's marker, or with None leaves it out.

@@ -63,7 +63,7 @@ fn answer_later(sim: &Sim, command: Report, said: &'static [u8]) -> thread::Join
     let sim = sim.clone();
     thread::spawn(move || {
         wait_for(5, || commands(&sim).contains(&command));
-        sim.report(0, &[said[0], 0x37, 0x01]);
+        sim.report(0, &[said[0], said[1], 0x01]);
         sim.report(0, said);
     })
 }
@@ -96,7 +96,6 @@ fn look_and_pair() {
     sent.join().unwrap();
     assert_eq!(result.end, PairingEnd::TimedOut);
     assert_eq!(result.code.unwrap().as_str(), "HFX-117");
-    // The looking report doesn't end a pair.
     assert_eq!(result.events.len(), 2);
 
     let look = pairing_command(true, Kind::Mouse, None);
@@ -160,15 +159,14 @@ fn refused() {
     c.release_lease(&lease).unwrap();
     // Not a device the list lacks, or none, and a look wants a kind alone.
     let (pair, look) = (PairingStep::Pair, PairingStep::Look);
-    for (step, pid) in [
-        (pair, Some(0x1234)),
-        (pair, None),
-        (look, None),
-        (look, Some(0x0296)),
+    for (step, pid, code) in [
+        (pair, Some(0x1234), "HFX-115"),
+        (PairingStep::Unpair, Some(0x1234), "HFX-115"),
+        (pair, None, "HFX-103"),
+        (look, None, "HFX-103"),
+        (look, Some(0x0296), "HFX-103"),
     ] {
         let error = ask(&mut c, step, pid).unwrap_err();
-        let unknown = pid == Some(0x1234);
-        let code = if unknown { "HFX-115" } else { "HFX-103" };
         assert_eq!(error.code(), Some(code));
     }
     assert!(commands(&h.sim).is_empty());
@@ -197,14 +195,12 @@ fn listed(c: &mut Client) -> Vec<u16> {
 fn unpairs() {
     let h = Harness::start();
     let mut c = client(&h);
-    // Not while an app holds a device, and not a device the list lacks.
+    // Not while an app holds a device.
     let keyboard = token(&mut c, Lane::Keyboard);
     let lease = common::lease(&mut c, &keyboard);
     let error = ask(&mut c, PairingStep::Unpair, Some(0x0296)).unwrap_err();
     assert_eq!(error.code(), Some("HFX-114"));
     c.release_lease(&lease).unwrap();
-    let error = ask(&mut c, PairingStep::Unpair, Some(0x1234)).unwrap_err();
-    assert_eq!(error.code(), Some("HFX-115"));
     assert!(commands(&h.sim).is_empty());
 
     let unpaired = ask(&mut c, PairingStep::Unpair, Some(0x0296)).unwrap();
@@ -225,13 +221,20 @@ fn unpairs() {
 }
 
 #[test]
-fn slots_read_until_answered() {
+fn lost_answers() {
     let h = Harness::start();
     let mut c = client(&h);
     h.sim.set_slots(0, false);
-    ask(&mut c, PairingStep::Unpair, Some(0x0296)).unwrap();
-    // Two reads, one per query, and no answer.
-    wait_for(5, || h.sim.unrouted(0).len() == 4);
+    // A look that has reported its start goes on.
+    let look = pairing_command(true, Kind::Mouse, None);
+    let sent = answer_later(&h.sim, look, &[0x05, 0x37, 0x02, 0x01, 0x00, 0xcd]);
+    let result = look_for(&mut c, DeviceKind::Mouse).unwrap();
+    sent.join().unwrap();
+    assert_eq!((result.end, result.answer), (PairingEnd::Done, None));
+    // Only the slots tell whether an unpair worked. Two reads get nothing.
+    let result = ask(&mut c, PairingStep::Unpair, Some(0x0296)).unwrap();
+    assert_eq!(result.code.unwrap().as_str(), "HFX-118");
+    wait_for(5, || h.sim.unrouted(0).len() >= 5);
     assert_eq!(listed(&mut c), [0x00cd, 0x0296]);
     h.sim.set_slots(0, true);
     wait_for(5, || listed(&mut c) == [0x00cd]);

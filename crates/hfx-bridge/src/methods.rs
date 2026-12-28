@@ -9,7 +9,7 @@ use crate::leases::{Acquire, Holder};
 use crate::server::{Conn, PairingRun, Parked, Session};
 use crate::state::{self, LANES};
 use crate::transport::{Failure, Uncertain};
-use hfx_proto::devices::{self, CommandRefusal, Kind};
+use hfx_proto::devices::{self, CommandRefusal, Kind, pairing_command};
 use hfx_proto::errors::{ErrorCode, rpc_error_with};
 use hfx_proto::ids::{
     ComponentVersion, ErrorCodeText, HexBytes, LeaseId, MonotonicMs, ReportHex, RequestId,
@@ -709,11 +709,11 @@ impl Bridge {
 
     // ------------------------------------------------------------ pairing
 
-    /// The connection whose look or pair runs on the receiver, its slot,
-    /// and what it pairs.
-    fn pairing_on(&self, rx: u64) -> Option<(u64, Kind, Option<u16>)> {
+    /// The connection whose look or pair runs on the receiver, what stops
+    /// it and what it pairs.
+    fn pairing_on(&self, rx: u64) -> Option<(u64, Report, Option<u16>)> {
         self.conns.values().find_map(|c| match &c.parked {
-            Some(Parked::Pairing(run)) if run.rx == rx => Some((c.id, run.kind, run.pair)),
+            Some(Parked::Pairing(run)) if run.rx == rx => Some((c.id, run.stop, run.pair)),
             _ => None,
         })
     }
@@ -724,14 +724,7 @@ impl Bridge {
         }
     }
 
-    fn pairing_send(
-        &mut self,
-        rx: u64,
-        start: bool,
-        run: (Kind, Option<u16>),
-        origin: Origin,
-    ) -> bool {
-        let request = devices::pairing_command(start, run.0, run.1);
+    fn pairing_send(&mut self, rx: u64, request: Report, origin: Origin) -> bool {
         let wait = crate::wire::FIRST_GET_DELAY_US;
         self.submit(rx, Lane::Pointer, request, 1_000, wait, origin)
             .is_ok()
@@ -766,9 +759,10 @@ impl Bridge {
             (PairingStep::Stop, None, None) => {
                 // With nothing running, looking for a mouse is stopped, as
                 // Synapse's cancel does.
-                let run = running.map_or((Kind::Mouse, None), |(_, k, pair)| (k, pair));
+                let look = pairing_command(false, Kind::Mouse, None);
+                let stop = running.map_or(look, |(_, stop, _)| stop);
                 let asker = Origin::PairingStop(Some((conn.id, id.clone(), None)));
-                if !self.pairing_send(rx, false, run, asker) {
+                if !self.pairing_send(rx, stop, asker) {
                     return error(conn, &id, ErrorCode::NothingSent);
                 }
                 conn.parked = Some(Parked::Job);
@@ -780,12 +774,7 @@ impl Bridge {
             }
             (PairingStep::Unpair, Some(pid), None) if devices::pairable(pid) && busy.is_none() => {
                 let asker = Origin::PairingStop(Some((conn.id, id.clone(), Some(pid))));
-                let request = devices::unpair_command(pid);
-                let wait = crate::wire::FIRST_GET_DELAY_US;
-                if self
-                    .submit(rx, Lane::Pointer, request, 1_000, wait, asker)
-                    .is_err()
-                {
+                if !self.pairing_send(rx, devices::unpair_command(pid), asker) {
                     return error(conn, &id, ErrorCode::NothingSent);
                 }
                 conn.parked = Some(Parked::Job);
@@ -802,7 +791,8 @@ impl Bridge {
         if let Some(code) = busy {
             return error(conn, &id, code);
         }
-        if !self.pairing_send(rx, true, (kind, pair), Origin::PairingStart(conn.id)) {
+        let start = pairing_command(true, kind, pair);
+        if !self.pairing_send(rx, start, Origin::PairingStart(conn.id)) {
             return error(conn, &id, ErrorCode::NothingSent);
         }
         for lane in LANES {
@@ -814,9 +804,10 @@ impl Bridge {
             id,
             rx,
             pair,
-            kind,
+            stop: pairing_command(false, kind, pair),
             answer: None,
             events: Vec::new(),
+            started: false,
             ended: None,
             deadline,
         };
@@ -835,13 +826,13 @@ impl Bridge {
             return;
         };
         run.answer = Some(answer.map(ReportHex::from_bytes));
-        let (rx, run, ended) = (run.rx, (run.kind, run.pair), run.ended);
+        let (rx, stop, started, ended) = (run.rx, run.stop, run.started, run.ended);
         let status = answer.map(|a| a[report::STATUS]);
         let said = status.map_or("no answer".into(), |s| format!("status {s:02x}"));
         self.pairing_log(rx, &said);
-        if status != Some(report::STATUS_SUCCESS) {
-            // An answer that never came may still have started it.
-            self.pairing_send(rx, false, run, Origin::PairingStop(None));
+        // An answer gets lost now and then. The start report is enough.
+        if !status.map_or(started, |s| s == report::STATUS_SUCCESS) {
+            self.pairing_send(rx, stop, Origin::PairingStop(None));
             self.pairing_end(conn_id, PairingEnd::Refused);
         } else if let Some(end) = ended {
             self.pairing_end(conn_id, end);
@@ -905,17 +896,19 @@ impl Bridge {
             run.events
                 .push(HexBytes::new(head.to_vec()).expect("16 bytes at most"));
         }
+        if (event == 0x36) != pair.is_some() {
+            return;
+        }
         let end = match state {
+            1 => return run.started = true,
             2 => PairingEnd::Done,
             3 => PairingEnd::TimedOut,
             4 => PairingEnd::Stopped,
             _ => return,
         };
-        if (event == 0x36) != pair.is_some() {
-            return;
-        }
         if run.answer.is_none() {
-            run.ended = Some(end);
+            // Before its start, it's the step before that ended.
+            run.ended = run.started.then_some(end);
         } else {
             self.pairing_end(conn_id, end);
         }
@@ -924,13 +917,13 @@ impl Bridge {
     /// Stops the look or pair parked on a connection, at the limit or when
     /// the connection goes. False when none is.
     pub(crate) fn pairing_stop(&mut self, conn_id: u64) -> bool {
-        let Some((rx, run)) = self.conns.get(&conn_id).and_then(|c| match &c.parked {
-            Some(Parked::Pairing(run)) => Some((run.rx, (run.kind, run.pair))),
+        let Some((rx, stop)) = self.conns.get(&conn_id).and_then(|c| match &c.parked {
+            Some(Parked::Pairing(run)) => Some((run.rx, run.stop)),
             _ => None,
         }) else {
             return false;
         };
-        self.pairing_send(rx, false, run, Origin::PairingStop(None));
+        self.pairing_send(rx, stop, Origin::PairingStop(None));
         self.pairing_end(conn_id, PairingEnd::TimedOut);
         true
     }
