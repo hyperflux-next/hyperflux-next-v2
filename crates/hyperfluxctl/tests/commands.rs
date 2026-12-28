@@ -567,6 +567,29 @@ fn probe_receiver_answers() {
 }
 
 #[test]
+fn pairs() {
+    let setup = Setup::new(Script::default());
+    let result = setup.run(&["pair", "00cd"]);
+    let receiver = "receiver-6b1f0e9c2a7d4e83b5c1f2a0";
+    let expected = format!(
+        "{receiver}: waiting for the receiver, 65 s at most. Ctrl+C stops.\n\
+         {receiver}: paired (status 02)\n  05 36 01\n  05 36 02\n"
+    );
+    assert_eq!((result.ok(), result.out), (0, expected));
+    assert!(setup.bridge.log()[0].ends_with(" [pairing]"));
+
+    let result = setup.run(&["pair", "look", "mouse"]);
+    let found = "\nFound Razer Basilisk V3 Pro 35K. Pair it with: hyperfluxctl pair 00cd\n";
+    assert!(result.out.ends_with(found), "{}", result.out);
+    let result = setup.run(&["pair", "look", "keyboard"]);
+    let none = "\n[HFX-116] The receiver looked, but found no device.\nDo: Wake it first";
+    assert!(result.out.contains(none), "{}", result.out);
+    let error = setup.run(&["pair", "unpair", "0296"]).error();
+    assert!(error.contains("[HFX-114]"), "{error}");
+    assert!(error.contains("\nDo: Close the app"), "{error}");
+}
+
+#[test]
 fn report_file() {
     let setup = Setup::with(inventory_unread(), true);
     let output = setup.tree.path("/report.json");
@@ -600,6 +623,20 @@ fn report_file() {
     }
     assert_eq!(json["capture"]["guide"]["seconds"], 1);
     assert_eq!(json["bench"]["iterations"], 200);
+    // Each list, then what each button does, on both layers. The keyboard's
+    // second page has three keys, so it is the last.
+    let asked = |product: &str| {
+        let devices = json["assignments"]["devices"].as_array().unwrap();
+        let device = devices.iter().find(|d| d["product_id"] == product).unwrap();
+        let answers = device["answers"].as_array().unwrap();
+        let ask = |a: &serde_json::Value| format!("{} {}", a["ask"], a["args"]).replace('"', "");
+        answers.iter().map(ask).collect::<Vec<_>>().join(", ")
+    };
+    let buttons = "02/84 , 02/8c 000100, 02/8c 000101, 02/8c 000200, 02/8c 000201, \
+                   02/8c 000300, 02/8c 000301";
+    assert_eq!(asked("00cd"), buttons);
+    let keys = "02/8f 000000, 02/8f 00000a, 02/8f 000100, 02/8f 00010a";
+    assert_eq!(asked("0296"), keys);
     // The fake runner has no journalctl. The report says the journal
     // couldn't be read rather than leaving it out.
     assert_eq!(json["journal"]["readable"], false);
@@ -659,6 +696,9 @@ fn report_without_routes() {
     let json: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(json["bench"], serde_json::json!({"error": why}));
+    // Nobody to ask about buttons either, and bench has said so.
+    let none = serde_json::json!({"slot": 0, "devices": [], "none": why});
+    assert_eq!(json["assignments"], none);
     assert_eq!(json["devices"]["devices"][0]["support"], "listed");
     assert_eq!(json["capture"]["events"].as_array().unwrap().len(), 2);
     assert!(json["probe_receiver"]["receivers"].is_array());

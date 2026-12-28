@@ -9,7 +9,7 @@
 //! per line, hex ids as `0x....`, commands as `cmd(0x.., 0x.., &[..])` or
 //! the name of a shared `&[Command]` list).
 
-use crate::messages::{DeviceKind, Lane, Support};
+use crate::messages::{DeviceKind, Extras, Lane, Setting, Support};
 use crate::report::{self, Report};
 
 pub struct Receiver {
@@ -46,6 +46,61 @@ pub fn receiver_probe(i: usize) -> Option<Report> {
     let (tx, class, command, size) = *RECEIVER_PROBES.get(i)?;
     let args = &[0; 49][..usize::from(size)];
     Some(report::build(tx, class, command, args))
+}
+
+/// The longest a look or pair runs before the bridge stops it. The
+/// receiver gives up after 60 s, and its own time-out should come first.
+pub const PAIRING_LIMIT_MS: u64 = 65_000;
+
+/// A pairing command as Synapse sends it to this receiver and OpenRazer to
+/// the HyperPolling dongle: look for devices (00:46), or pair one by its
+/// wireless id (00:41). 1 starts, 4 stops. They go on 0x08, where 00:bf is
+/// answered. For a keyboard Synapse sets the transaction id's high bit
+/// (0x88): on 0x08 a look finds only the mouse.
+#[must_use]
+pub fn pairing_command(start: bool, kind: Kind, pair: Option<u16>) -> Report {
+    let step = if start { 0x01 } else { 0x04 };
+    let tx = if kind == Kind::Keyboard { 0x88 } else { 0x08 };
+    match pair {
+        Some(pid) => {
+            let [high, low] = pid.to_be_bytes();
+            report::build(tx, 0x00, 0x41, &[step, high, low])
+        }
+        None => report::build(tx, 0x00, 0x46, &[step]),
+    }
+}
+
+/// The slot a look or pair for this device goes to.
+#[must_use]
+pub fn pairing_kind(product_id: Option<u16>) -> Kind {
+    product_id.and_then(device).map_or(Kind::Mouse, |d| d.kind)
+}
+
+/// Unpairs a device by its wireless id (00:42), on 0x08 like the others.
+#[must_use]
+pub fn unpair_command(pid: u16) -> Report {
+    report::build(0x08, 0x00, 0x42, &pid.to_be_bytes())
+}
+
+/// Only tested and checked devices can be paired or unpaired.
+#[must_use]
+pub fn pairable(product_id: u16) -> bool {
+    device(product_id).is_some_and(|d| d.tier != Tier::Listed)
+}
+
+/// Whether a request goes to the receiver itself, without a lane selector:
+/// one of the probes, or a pairing command for a device that can be paired.
+#[must_use]
+pub fn to_receiver(request: &Report) -> bool {
+    let probe = (0..RECEIVER_PROBES.len()).any(|i| receiver_probe(i) == Some(*request));
+    let pid = u16::from_be_bytes([request[report::ARGS + 1], request[report::ARGS + 2]]);
+    let pairs = [None, pairable(pid).then_some(pid)];
+    let kinds = [Kind::Mouse, Kind::Keyboard];
+    let command = |start, p| kinds.map(|k| pairing_command(start, k, p));
+    let pairing = |start| pairs.iter().any(|p| command(start, *p).contains(request));
+    let unpair = u16::from_be_bytes([request[report::ARGS], request[report::ARGS + 1]]);
+    let unpairs = pairable(unpair) && *request == unpair_command(unpair);
+    probe || pairing(true) || pairing(false) || unpairs
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -173,6 +228,8 @@ const BASILISK_V3_PRO: &[Command] = &[
     cmd(0x02, 0x14, &[2]),
     cmd(0x02, 0x16, &[2]),
     cmd(0x02, 0x17, &[2]),
+    cmd(0x02, 0x84, &[80]),
+    cmd(0x02, 0x8c, &[10, 80]),
     cmd(0x02, 0x94, &[2]),
     cmd(0x02, 0x96, &[2]),
     cmd(0x02, 0x97, &[2]),
@@ -219,6 +276,8 @@ pub const DEVICES: &[Device] = &[
             cmd(0x00, 0x84, &[2]),
             cmd(0x00, 0x85, &[1]),
             cmd(0x00, 0x86, &[2]),
+            cmd(0x02, 0x84, &[80]),
+            cmd(0x02, 0x8c, &[10, 80]),
             cmd(0x03, 0x01, &[5]),
             cmd(0x03, 0x10, &[1]),
             cmd(0x04, 0x05, &[7]),
@@ -261,6 +320,8 @@ pub const DEVICES: &[Device] = &[
             cmd(0x00, 0x82, &[22]),
             cmd(0x00, 0x84, &[2]),
             cmd(0x00, 0x85, &[1]),
+            cmd(0x02, 0x84, &[80]),
+            cmd(0x02, 0x8c, &[10, 80]),
             cmd(0x04, 0x05, &[7]),
             cmd(0x04, 0x06, &[38]),
             cmd(0x04, 0x85, &[7]),
@@ -297,6 +358,8 @@ pub const DEVICES: &[Device] = &[
             cmd(0x00, 0x84, &[2]),
             cmd(0x00, 0x85, &[1]),
             cmd(0x00, 0x86, &[2]),
+            cmd(0x02, 0x84, &[80]),
+            cmd(0x02, 0x8c, &[10, 80]),
             cmd(0x03, 0x01, &[5]),
             cmd(0x03, 0x10, &[1]),
             cmd(0x04, 0x05, &[7]),
@@ -339,6 +402,8 @@ pub const DEVICES: &[Device] = &[
             cmd(0x00, 0x82, &[22]),
             cmd(0x00, 0x84, &[2]),
             cmd(0x00, 0x85, &[1]),
+            cmd(0x02, 0x84, &[80]),
+            cmd(0x02, 0x8c, &[10, 80]),
             cmd(0x04, 0x05, &[7]),
             cmd(0x04, 0x06, &[38]),
             cmd(0x04, 0x85, &[7]),
@@ -376,6 +441,8 @@ pub const DEVICES: &[Device] = &[
             cmd(0x00, 0x82, &[22]),
             cmd(0x00, 0x84, &[2]),
             cmd(0x00, 0x85, &[1]),
+            cmd(0x02, 0x84, &[80]),
+            cmd(0x02, 0x8c, &[10, 80]),
             cmd(0x04, 0x05, &[7]),
             cmd(0x04, 0x06, &[38]),
             cmd(0x04, 0x85, &[7]),
@@ -412,6 +479,8 @@ pub const DEVICES: &[Device] = &[
             cmd(0x00, 0x84, &[2]),
             cmd(0x00, 0x85, &[1]),
             cmd(0x00, 0x86, &[2]),
+            cmd(0x02, 0x84, &[80]),
+            cmd(0x02, 0x8c, &[10, 80]),
             cmd(0x03, 0x01, &[5]),
             cmd(0x03, 0x0a, &[1]),
             cmd(0x03, 0x0d, &[3, 7, 10]),
@@ -476,6 +545,8 @@ pub const DEVICES: &[Device] = &[
             cmd(0x00, 0x84, &[2]),
             cmd(0x00, 0x85, &[1]),
             cmd(0x00, 0x86, &[2]),
+            cmd(0x02, 0x84, &[80]),
+            cmd(0x02, 0x8c, &[10, 80]),
             cmd(0x04, 0x05, &[7]),
             cmd(0x04, 0x06, &[38]),
             cmd(0x04, 0x85, &[7]),
@@ -519,6 +590,8 @@ pub const DEVICES: &[Device] = &[
             cmd(0x00, 0x82, &[22]),
             cmd(0x00, 0x84, &[2]),
             cmd(0x00, 0x85, &[1]),
+            cmd(0x02, 0x84, &[80]),
+            cmd(0x02, 0x8c, &[10, 80]),
             cmd(0x04, 0x05, &[7]),
             cmd(0x04, 0x06, &[38]),
             cmd(0x04, 0x85, &[7]),
@@ -554,6 +627,8 @@ pub const DEVICES: &[Device] = &[
             cmd(0x00, 0x82, &[22]),
             cmd(0x00, 0x84, &[2]),
             cmd(0x00, 0xc0, &[1]),
+            cmd(0x02, 0x84, &[80]),
+            cmd(0x02, 0x8c, &[10, 80]),
             cmd(0x04, 0x05, &[7]),
             cmd(0x04, 0x06, &[38]),
             cmd(0x04, 0x85, &[7]),
@@ -589,6 +664,8 @@ pub const DEVICES: &[Device] = &[
             cmd(0x00, 0x82, &[22]),
             cmd(0x00, 0x84, &[2]),
             cmd(0x00, 0xc0, &[1]),
+            cmd(0x02, 0x84, &[80]),
+            cmd(0x02, 0x8c, &[10, 80]),
             cmd(0x04, 0x05, &[7]),
             cmd(0x04, 0x06, &[38]),
             cmd(0x04, 0x85, &[7]),
@@ -627,6 +704,8 @@ pub const DEVICES: &[Device] = &[
             cmd(0x00, 0x82, &[22]),
             cmd(0x00, 0x84, &[2]),
             cmd(0x00, 0x85, &[1]),
+            cmd(0x02, 0x84, &[80]),
+            cmd(0x02, 0x8c, &[10, 80]),
             cmd(0x04, 0x05, &[7]),
             cmd(0x04, 0x06, &[38]),
             cmd(0x04, 0x85, &[7]),
@@ -663,11 +742,14 @@ pub const DEVICES: &[Device] = &[
             cmd(0x00, 0x84, &[2]),
             cmd(0x00, 0x85, &[1]),
             cmd(0x00, 0x86, &[2]),
+            cmd(0x02, 0x0c, &[10, 80]),
             cmd(0x02, 0x14, &[2]),
             cmd(0x02, 0x16, &[2]),
             cmd(0x02, 0x17, &[2]),
             cmd(0x02, 0x22, &[2]),
             cmd(0x02, 0x23, &[2]),
+            cmd(0x02, 0x84, &[80]),
+            cmd(0x02, 0x8c, &[10, 80]),
             cmd(0x02, 0x94, &[2]),
             cmd(0x02, 0x96, &[2]),
             cmd(0x02, 0x97, &[2]),
@@ -677,6 +759,25 @@ pub const DEVICES: &[Device] = &[
             cmd(0x04, 0x06, &[38]),
             cmd(0x04, 0x85, &[7]),
             cmd(0x04, 0x86, &[38]),
+            cmd(0x05, 0x02, &[1]),
+            cmd(0x05, 0x03, &[1]),
+            cmd(0x05, 0x04, &[1]),
+            cmd(0x05, 0x08, &[80]),
+            cmd(0x05, 0x80, &[1]),
+            cmd(0x05, 0x81, &[80]),
+            cmd(0x05, 0x84, &[1]),
+            cmd(0x05, 0x88, &[80]),
+            cmd(0x05, 0x8a, &[1]),
+            cmd(0x06, 0x03, &[2]),
+            cmd(0x06, 0x08, &[6]),
+            cmd(0x06, 0x09, &[80]),
+            cmd(0x06, 0x0c, &[80]),
+            cmd(0x06, 0x80, &[2]),
+            cmd(0x06, 0x88, &[6]),
+            cmd(0x06, 0x89, &[80]),
+            cmd(0x06, 0x8b, &[80]),
+            cmd(0x06, 0x8c, &[80]),
+            cmd(0x06, 0x8e, &[14]),
             cmd(0x07, 0x01, &[1]),
             cmd(0x07, 0x03, &[2]),
             cmd(0x07, 0x12, &[1]),
@@ -687,6 +788,11 @@ pub const DEVICES: &[Device] = &[
             cmd(0x07, 0x84, &[2]),
             cmd(0x07, 0x92, &[1]),
             cmd(0x07, 0x93, &[3]),
+            cmd(0x0b, 0x03, &[3]),
+            cmd(0x0b, 0x05, &[10]),
+            cmd(0x0b, 0x0b, &[4]),
+            cmd(0x0b, 0x85, &[10]),
+            cmd(0x0b, 0x8b, &[4]),
             cmd(0x0f, 0x02, &[6, 9, 12]),
             cmd(0x0f, 0x03, &[44, 71]),
             cmd(0x0f, 0x04, &[3]),
@@ -760,6 +866,8 @@ pub const DEVICES: &[Device] = &[
             cmd(0x00, 0x82, &[22]),
             cmd(0x00, 0x84, &[2]),
             cmd(0x00, 0x86, &[2]),
+            cmd(0x02, 0x84, &[80]),
+            cmd(0x02, 0x8c, &[10, 80]),
             cmd(0x0f, 0x02, &[6, 9, 12]),
             cmd(0x0f, 0x03, &[14]),
             cmd(0x0f, 0x04, &[3]),
@@ -800,6 +908,8 @@ pub const DEVICES: &[Device] = &[
             cmd(0x00, 0x82, &[22]),
             cmd(0x00, 0x84, &[2]),
             cmd(0x00, 0x86, &[2]),
+            cmd(0x02, 0x8d, &[10, 80]),
+            cmd(0x02, 0x8f, &[80]),
             cmd(0x03, 0x00, &[3]),
             cmd(0x03, 0x01, &[5]),
             cmd(0x03, 0x02, &[3]),
@@ -839,6 +949,8 @@ pub const DEVICES: &[Device] = &[
             cmd(0x00, 0x82, &[22]),
             cmd(0x00, 0x84, &[2]),
             cmd(0x00, 0x86, &[2]),
+            cmd(0x02, 0x8d, &[10, 80]),
+            cmd(0x02, 0x8f, &[80]),
             cmd(0x03, 0x00, &[3]),
             cmd(0x03, 0x02, &[3]),
             cmd(0x03, 0x80, &[3]),
@@ -874,6 +986,8 @@ pub const DEVICES: &[Device] = &[
             cmd(0x00, 0x82, &[22]),
             cmd(0x00, 0x84, &[2]),
             cmd(0x00, 0x86, &[2]),
+            cmd(0x02, 0x8d, &[10, 80]),
+            cmd(0x02, 0x8f, &[80]),
             cmd(0x03, 0x00, &[3]),
             cmd(0x03, 0x02, &[3]),
             cmd(0x03, 0x80, &[3]),
@@ -910,10 +1024,25 @@ pub const DEVICES: &[Device] = &[
             cmd(0x00, 0x82, &[22]),
             cmd(0x00, 0x84, &[2]),
             cmd(0x00, 0x86, &[2]),
+            cmd(0x02, 0x0d, &[10, 80]),
+            cmd(0x02, 0x8d, &[10, 80]),
+            cmd(0x02, 0x8f, &[80]),
             cmd(0x03, 0x00, &[3]),
             cmd(0x03, 0x02, &[3]),
             cmd(0x03, 0x80, &[3]),
             cmd(0x03, 0x82, &[3]),
+            cmd(0x05, 0x80, &[1]),
+            cmd(0x05, 0x81, &[80]),
+            cmd(0x05, 0x84, &[1]),
+            cmd(0x05, 0x8a, &[1]),
+            cmd(0x06, 0x03, &[2]),
+            cmd(0x06, 0x08, &[6]),
+            cmd(0x06, 0x09, &[80]),
+            cmd(0x06, 0x80, &[2]),
+            cmd(0x06, 0x88, &[6]),
+            cmd(0x06, 0x89, &[80]),
+            cmd(0x06, 0x8b, &[80]),
+            cmd(0x06, 0x8e, &[14]),
             cmd(0x07, 0x03, &[2]),
             cmd(0x07, 0x08, &[2]),
             cmd(0x07, 0x0b, &[5]),
@@ -952,6 +1081,8 @@ pub const DEVICES: &[Device] = &[
             cmd(0x00, 0x82, &[22]),
             cmd(0x00, 0x84, &[2]),
             cmd(0x00, 0x86, &[2]),
+            cmd(0x02, 0x8d, &[10, 80]),
+            cmd(0x02, 0x8f, &[80]),
             cmd(0x03, 0x00, &[3]),
             cmd(0x03, 0x02, &[3]),
             cmd(0x03, 0x80, &[3]),
@@ -989,6 +1120,8 @@ pub const DEVICES: &[Device] = &[
             cmd(0x00, 0x82, &[22]),
             cmd(0x00, 0x84, &[2]),
             cmd(0x00, 0x86, &[2]),
+            cmd(0x02, 0x8d, &[10, 80]),
+            cmd(0x02, 0x8f, &[80]),
             cmd(0x0f, 0x02, &[6, 9, 12]),
             cmd(0x0f, 0x03, &[59]),
             cmd(0x0f, 0x04, &[3]),
@@ -1023,6 +1156,8 @@ pub const DEVICES: &[Device] = &[
             cmd(0x00, 0x84, &[2]),
             cmd(0x00, 0x86, &[2]),
             cmd(0x00, 0xc0, &[1]),
+            cmd(0x02, 0x8d, &[10, 80]),
+            cmd(0x02, 0x8f, &[80]),
             cmd(0x03, 0x00, &[3]),
             cmd(0x03, 0x80, &[3]),
             cmd(0x07, 0x80, &[2]),
@@ -1111,7 +1246,38 @@ impl Device {
     pub fn qualified(&self) -> bool {
         self.tier != Tier::Listed && !self.commands.is_empty()
     }
+
+    /// What it can do besides what OpenRazer has, going by the writes in
+    /// its list. A new model needs nothing but its commands.
+    #[must_use]
+    pub fn extras(&self) -> Option<Extras> {
+        let has = |class, id| self.commands.iter().any(|c| (c.class, c.id) == (class, id));
+        let mut settings = SETTINGS.to_vec();
+        settings.retain(|(_, class, id)| has(*class, *id));
+        let extras = Extras {
+            settings: settings.into_iter().map(|(s, ..)| s).collect(),
+            buttons: has(0x02, 0x0c) || has(0x02, 0x0d),
+            macros: has(0x06, 0x09),
+            profiles: if has(0x05, 0x02) { PROFILES } else { 0 },
+        };
+        let any = !extras.settings.is_empty() || extras.buttons || extras.macros;
+        any.then_some(extras)
+    }
 }
+
+/// The settings, and the write each one can't do without.
+const SETTINGS: [(Setting, u8, u8); 7] = [
+    (Setting::IdleDimming, 0x07, 0x0b),
+    (Setting::PowerSaving, 0x07, 0x08),
+    (Setting::SmartDimming, 0x07, 0x13),
+    (Setting::ReelSpeed, 0x02, 0x23),
+    (Setting::Acceleration, 0x02, 0x22),
+    (Setting::ChargeLimit, 0x07, 0x12),
+    (Setting::Tracking, 0x0b, 0x0b),
+];
+
+/// The most profiles a device keeps. The 35K says 5 (05:8a).
+pub const PROFILES: u8 = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CommandRefusal {
@@ -1125,12 +1291,15 @@ pub enum CommandRefusal {
     NotListed,
     /// Device mode other than 0x00 (normal) or 0x03 (driver).
     DeviceMode,
+    /// A button or key assignment outside the slots and layers there are.
+    Assignment,
 }
 
 /// The command check a report goes through before it can reach the
 /// receiver, whichever client sent it. It keeps the command surface to what
 /// OpenRazer and OpenRGB actually send. Argument values are left to the
-/// device firmware, except the device mode, which must stay 0 or 3.
+/// device firmware, except the device mode, which must stay 0 or 3, and
+/// where a button or key assignment goes.
 ///
 /// # Errors
 /// Returns why the report was refused.
@@ -1161,6 +1330,19 @@ pub fn check_command(device: &Device, report: &Report) -> Result<(), CommandRefu
             return Err(CommandRefusal::DeviceMode);
         }
     }
+    if class == 0x02 && matches!(id, 0x0c | 0x0d) {
+        // Slot, button or key, layer, function, data length, then five bytes
+        // of data, which Synapse pads to 80. Slot 0 is what the device does
+        // now, 1 to 5 are its own profiles.
+        let args = &report[report::ARGS..args_end];
+        if let [slot, control, layer, _, len, data @ ..] = args {
+            let used = usize::from(*len);
+            let fits = used <= 5 && data[used..].iter().all(|b| *b == 0);
+            if *slot > PROFILES || *control == 0 || *layer > 1 || !fits {
+                return Err(CommandRefusal::Assignment);
+            }
+        }
+    }
     Ok(())
 }
 
@@ -1179,6 +1361,26 @@ pub const RETIRED_DRIVERS: &[(&str, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn receiver_commands() {
+        assert!((0..4).filter_map(receiver_probe).all(|r| to_receiver(&r)));
+        let keyboard = pairing_kind(Some(0x0296));
+        assert_eq!(
+            pairing_command(true, keyboard, None)[report::TRANSACTION_ID],
+            0x88
+        );
+        assert!(to_receiver(&pairing_command(true, Kind::Mouse, None)));
+        assert!(to_receiver(&pairing_command(false, keyboard, Some(0x0296))));
+        assert!(to_receiver(&unpair_command(0x00cd)));
+        // Not a device the list lacks, or a lane's id.
+        let listed = DEVICES.iter().find(|d| d.tier == Tier::Listed).unwrap();
+        let pair = |pid| pairing_command(true, Kind::Mouse, Some(pid));
+        assert!(!to_receiver(&pair(listed.product_id)));
+        assert!(!to_receiver(&pair(0x1234)));
+        assert!(!to_receiver(&unpair_command(listed.product_id)));
+        assert!(!to_receiver(&report::build(0x1f, 0x00, 0x46, &[0x01])));
+    }
 
     #[test]
     fn table_is_consistent() {
@@ -1280,16 +1482,158 @@ mod tests {
         // other Basilisk V3 Pro models share the rest of the 35K's list.
         let smart_dimming = report::build(0x1f, 0x07, 0x13, &[1, 1, 1]);
         let charge_limit = report::build(0x1f, 0x07, 0x12, &[0xd0]);
+        let one_height = report::build(0x1f, 0x0b, 0x0b, &[0, 4, 1, 2]);
+        let two_heights = report::build(0x1f, 0x0b, 0x05, &[0, 4, 12, 11, 0, 0, 0, 0, 0, 0]);
         let dim_lighting = report::build(0x9f, 0x07, 0x0b, &[0, 1, 2, 0x58, 0x14]);
         let (mouse, keyboard) = (device(0x00cd).unwrap(), device(0x0296).unwrap());
         assert_eq!(check_command(mouse, &smart_dimming), Ok(()));
         assert_eq!(check_command(mouse, &charge_limit), Ok(()));
+        assert_eq!(check_command(mouse, &one_height), Ok(()));
+        assert_eq!(check_command(mouse, &two_heights), Ok(()));
         assert_eq!(check_command(keyboard, &dim_lighting), Ok(()));
         for pid in [0x00ab, 0x00d7] {
             let other = device(pid).unwrap();
             let refused = Err(CommandRefusal::NotListed);
             assert_eq!(check_command(other, &smart_dimming), refused, "{pid:04x}");
+            assert_eq!(check_command(other, &two_heights), refused, "{pid:04x}");
             assert_eq!(check_command(other, &charge_limit), refused, "{pid:04x}");
+        }
+    }
+
+    #[test]
+    fn extras_on_the_tested_pair_only() {
+        use Setting::*;
+        for d in DEVICES {
+            let settings = match d.product_id {
+                0x00cd => vec![SmartDimming, ReelSpeed, Acceleration, ChargeLimit, Tracking],
+                0x0296 => vec![IdleDimming, PowerSaving],
+                _ => {
+                    assert_eq!(d.extras(), None, "{}", d.name);
+                    continue;
+                }
+            };
+            let extras = Extras {
+                settings,
+                buttons: true,
+                macros: true,
+                profiles: if d.product_id == 0x00cd { 5 } else { 0 },
+            };
+            assert_eq!(d.extras(), Some(extras), "{}", d.name);
+        }
+    }
+
+    #[test]
+    fn button_and_key_assignments() {
+        let (mouse, keyboard) = (device(0x00cd).unwrap(), device(0x0296).unwrap());
+        // The left tilt of the wheel types A, in slot 0
+        let tilt = [0, 0x34, 0, 2, 2, 0, 4, 0, 0, 0];
+        let button = |args: &[u8]| check_command(mouse, &report::build(0x1f, 0x02, 0x0c, args));
+        let key = |args: &[u8]| check_command(keyboard, &report::build(0x1f, 0x02, 0x0d, args));
+        assert_eq!(button(&tilt), Ok(()));
+        assert_eq!(key(&tilt), Ok(()));
+        for (at, value) in [(0, 6), (1, 0), (2, 2), (4, 6), (9, 1)] {
+            let mut wrong = tilt;
+            wrong[at] = value;
+            assert_eq!(button(&wrong), Err(CommandRefusal::Assignment), "{at}");
+            assert_eq!(key(&wrong), Err(CommandRefusal::Assignment), "{at}");
+        }
+        // Synapse sends the same ten bytes padded to 80
+        let mut padded = [0; 80];
+        padded[..10].copy_from_slice(&tilt);
+        assert_eq!(button(&padded), Ok(()));
+        assert_eq!(key(&padded), Ok(()));
+        for (at, value) in [(4, 6), (10, 1), (79, 1)] {
+            let mut wrong = padded;
+            wrong[at] = value;
+            assert_eq!(button(&wrong), Err(CommandRefusal::Assignment), "{at}");
+            assert_eq!(key(&wrong), Err(CommandRefusal::Assignment), "{at}");
+        }
+        // Each device takes only its own kind
+        let refused = Err(CommandRefusal::NotListed);
+        let swapped = report::build(0x1f, 0x02, 0x0d, &tilt);
+        assert_eq!(check_command(mouse, &swapped), refused);
+        let swapped = report::build(0x1f, 0x02, 0x0c, &tilt);
+        assert_eq!(check_command(keyboard, &swapped), refused);
+    }
+
+    #[test]
+    fn assignment_reads() {
+        // Every mouse or keyboard we route says what its buttons or keys do.
+        // Changing them stays with the tested pair.
+        for d in DEVICES {
+            let (list, read, write, tested) = match d.kind {
+                Kind::Mouse => (0x84, 0x8c, 0x0c, 0x00cd),
+                Kind::Keyboard => (0x8f, 0x8d, 0x0d, 0x0296),
+            };
+            let routed = d.tier != Tier::Listed;
+            let ask = |id, size| check_command(d, &report::build(0x1f, 0x02, id, &[0; 80][..size]));
+            let listed = |yes: bool| {
+                if yes {
+                    Ok(())
+                } else {
+                    Err(CommandRefusal::NotListed)
+                }
+            };
+            assert_eq!(ask(list, 80), listed(routed), "{}", d.name);
+            assert_eq!(ask(read, 10), listed(routed), "{}", d.name);
+            let mut change = [0; 10];
+            change[1] = 1;
+            let change = report::build(0x1f, 0x02, write, &change);
+            let yes = listed(d.product_id == tested);
+            assert_eq!(check_command(d, &change), yes, "{}", d.name);
+        }
+    }
+
+    #[test]
+    fn macros_on_the_tested_pair_only() {
+        // 06:08 gives a macro its room, which makes it. Only the 35K keeps a
+        // name for one, and neither needs 06:02 first.
+        let room = report::build(0x1f, 0x06, 0x08, &[0, 1, 0, 0, 0, 16]);
+        let contents = report::build(0x1f, 0x06, 0x09, &[0; 80]);
+        let name = report::build(0x1f, 0x06, 0x0c, &[0; 80]);
+        let made_first = report::build(0x1f, 0x06, 0x02, &[0, 1]);
+        let listed = |yes: bool| {
+            if yes {
+                Ok(())
+            } else {
+                Err(CommandRefusal::NotListed)
+            }
+        };
+        for d in DEVICES {
+            let pair = matches!(d.product_id, 0x00cd | 0x0296);
+            assert_eq!(check_command(d, &room), listed(pair), "{}", d.name);
+            assert_eq!(check_command(d, &contents), listed(pair), "{}", d.name);
+            assert_eq!(
+                check_command(d, &name),
+                listed(d.product_id == 0x00cd),
+                "{}",
+                d.name
+            );
+            assert_eq!(check_command(d, &made_first), listed(false), "{}", d.name);
+        }
+    }
+
+    #[test]
+    fn profiles_per_model() {
+        // The 35K's own profiles can be made, switched, named and deleted.
+        // The DeathStalker's can only be read. Neither took a colour or a
+        // reset on the real devices.
+        let (mouse, keyboard) = (device(0x00cd).unwrap(), device(0x0296).unwrap());
+        for (id, size) in [(0x80, 1), (0x81, 80), (0x84, 1), (0x8a, 1)] {
+            let read = report::build(0x1f, 0x05, id, &[0; 80][..size]);
+            assert_eq!(check_command(mouse, &read), Ok(()), "05:{id:02x}");
+            assert_eq!(check_command(keyboard, &read), Ok(()), "05:{id:02x}");
+        }
+        let refused = Err(CommandRefusal::NotListed);
+        for (id, size) in [(0x02, 1), (0x03, 1), (0x04, 1), (0x08, 80)] {
+            let write = report::build(0x1f, 0x05, id, &[0; 80][..size]);
+            assert_eq!(check_command(mouse, &write), Ok(()), "05:{id:02x}");
+            assert_eq!(check_command(keyboard, &write), refused, "05:{id:02x}");
+        }
+        for (id, size) in [(0x0b, 1), (0x0c, 4), (0x8c, 4)] {
+            let unused = report::build(0x1f, 0x05, id, &[0; 80][..size]);
+            assert_eq!(check_command(mouse, &unused), refused, "05:{id:02x}");
+            assert_eq!(check_command(keyboard, &unused), refused, "05:{id:02x}");
         }
     }
 }

@@ -26,6 +26,10 @@ pub const FEATURE_BENCH_INTERVAL: &str = "bench-interval";
 pub const FEATURE_CAPTURE: &str = "capture";
 /// The bridge's fixed read-only queries to the receiver itself.
 pub const FEATURE_PROBE_RECEIVER: &str = "probe-receiver";
+/// Looking for devices and pairing them, on the receiver itself.
+pub const FEATURE_PAIRING: &str = "pairing";
+/// The settings a device keeps itself, by name, and the snapshot's `extras`.
+pub const FEATURE_SETTINGS: &str = "settings";
 
 /// The features this bridge serves, sorted ascending (the order of the
 /// `features` list in the welcome).
@@ -34,7 +38,9 @@ pub const SERVED_FEATURES: &[&str] = &[
     FEATURE_BENCH_INTERVAL,
     FEATURE_CAPTURE,
     FEATURE_NATIVE_ROUTES,
+    FEATURE_PAIRING,
     FEATURE_PROBE_RECEIVER,
+    FEATURE_SETTINGS,
     FEATURE_WAIT,
 ];
 

@@ -109,6 +109,7 @@ fn main() -> ExitCode {
         openrazer,
         sim_openrazer: !args.no_openrazer,
         pretend_suspend: None,
+        pairing_limit_ms: hfx_proto::devices::PAIRING_LIMIT_MS,
         // systemd's StateDirectory=. Without it nothing is kept.
         state_dir: std::env::var_os("STATE_DIRECTORY").map(PathBuf::from),
     };

@@ -122,7 +122,7 @@ def test_licence_in_every_package():
         body = pkgbuild.split(f"package_{name}() {{", 1)[1].split("\n}", 1)[0]
         assert '/usr/share/licenses/$pkgname" "$srcdir/$_srcdir/LICENSE"' in body, name
     sections = re.split(r"(?m)^%files ", read("packaging/rpm/hyperflux-next-v2.spec"))[1:]
-    assert len(sections) == 4 and all(re.search(r"(?m)^%license LICENSE\b", s) for s in sections)
+    assert len(sections) == 5 and all(re.search(r"(?m)^%license LICENSE\b", s) for s in sections)
     copyright = r"(?s).*\nFiles: \*\n[^\n]*\nLicense: GPL-2.0-only\n.*/usr/share/common-licenses/GPL-2\."
     assert re.match(copyright, read("packaging/debian/copyright"))
 
@@ -204,6 +204,21 @@ def test_receiver_access():
     assert "chgrp hyperflux-keeper /sys%p/unbind" in access
 
 
+def test_settings_access():
+    # The rule gives away the node the program opens, and no other. Its
+    # group is OpenRazer's, which the Makefile fills in.
+    ways = re.findall(r"Way\(0x(\w{4}), 0x\w{4}, Connection::\w+, (\d), ", read("crates/hfx-bridge/src/cable.rs"))
+    rules = read("udev/99-hyperflux-next-settings.rules")
+    given = [(pid, interface) for pids, interface in
+             re.findall(r'ATTRS\{idProduct\}=="([\w|]+)", GOTO="hyperflux_next_settings_(\d)"', rules)
+             for pid in pids.split("|")]
+    assert len(ways) == 4 and sorted(ways) == sorted(given)
+    for interface in {i for _, i in given}:
+        assert (f'LABEL="hyperflux_next_settings_{interface}"\n'
+                f'ATTRS{{bInterfaceNumber}}=="0{interface}", GROUP="plugdev", MODE="0660"\n') in rules
+    assert rules.count("MODE=") == 3
+
+
 def test_project_urls():
     project, site = makefile_var("PROJECT_URL"), makefile_var("SITE_URL")
     assert f"url='{project}'" in read("packaging/arch/PKGBUILD")
@@ -262,6 +277,39 @@ def test_site_page():
         assert f"packaging/site/{name}" in assemble, name
     assert (ROOT / "packaging/site/fonts/OFL.txt").is_file()
     assert "github.io" not in page.replace(site, "")
+
+
+def test_site_openrgb():
+    # The front page and the README say by hand which OpenRGB the plugin is
+    # for and where Full leaves it out. Both follow the list in
+    # limitations.md.
+    openrgb = pin("integrations/openrgb/PIN")
+    qt6, qt5 = openrgb["OPENRGB_QT6_VERSION"], openrgb["OPENRGB_QT5_VERSION"]
+    found = re.findall(r"(?m)^- (Arch|Debian|Ubuntu|Fedora|openSUSE): (.*(?:\n  .*)*)",
+                       read("docs/user/limitations.md"))
+    listed = {name: " ".join(text.split()) for name, text in found}
+    assert list(listed) == ["Arch", "Debian", "Ubuntu", "Fedora", "openSUSE"]
+    assert f"own OpenRGB {qt6}" in listed["Arch"] and f"own OpenRGB {qt5}" in listed["Debian"]
+    separate = [n for n, text in listed.items() if "separate `hyperflux-next-v2-openrgb-plugin`" in text]
+    none = [n for n, text in listed.items() if text == "none."]
+    with_full = [n for n in listed if n not in separate + none]
+
+    page = " ".join(re.sub(r"<[^>]+>", "", read("packaging/site/index.html")).split())
+    assert f"for OpenRGB {qt6} (and Debian's {qt5})" in page
+    said = re.search(r"On (.+?) the OpenRGB plugin is a separate package\. (\w+) has none\.", page)
+    assert said and said.group(1).split(" and ") == separate and [said.group(2)] == none
+
+    readme = " ".join(read("README.md").split())
+    assert f"on {' and '.join(with_full)} to OpenRGB as well" in readme
+    assert (f"On {' and '.join(separate)} the OpenRGB plugin is a separate package, "
+            f"for OpenRGB {qt6} from openrgb.org, and {' and '.join(none)} has none.") in readme
+
+    # test_openrgb_plugin_package checks how Full brings the plugin. Only
+    # Fedora builds one in the RPM spec, which leaves openSUSE without.
+    assert with_full == ["Arch", "Debian"] and none == ["openSUSE"]
+    spec = read("packaging/rpm/hyperflux-next-v2.spec")
+    assert "%if 0%{?fedora}\n%package openrgb-plugin\n" in spec
+
 
 def test_arch_old_names():
     pkgbuild = read("packaging/arch/PKGBUILD")

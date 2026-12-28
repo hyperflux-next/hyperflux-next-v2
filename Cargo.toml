@@ -9,7 +9,7 @@ members = [
 # The product version. scripts/set-version changes it here and in the other
 # version locations listed in ARCHITECTURE.md; a test checks they agree.
 [workspace.package]
-version = "1.0.9"
+version = "1.1.0"
 edition = "2024"
 rust-version = "1.95"
 license = "GPL-2.0-only"
@@ -30,7 +30,7 @@ serde_json = { version = "=1.0.157", features = ["raw_value"] }
 rustix = { version = "=1.1.6", features = ["event", "fs", "net", "process", "time", "std"] }
 
 # ioctl(2) on the receiver's hidraw nodes. Only hfx-bridge uses it.
-libc = "=0.2.191"
+libc = "=0.2.192"
 
 # Route tokens, receiver ids, UHID phys labels, serial fingerprints.
 sha2 = "=0.11.3"

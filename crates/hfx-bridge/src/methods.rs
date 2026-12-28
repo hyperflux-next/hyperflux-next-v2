@@ -6,34 +6,35 @@
 
 use crate::bridge::{BenchRun, Bridge, Origin, failure_code};
 use crate::leases::{Acquire, Holder};
-use crate::server::{Conn, Parked, Session};
-use crate::state;
+use crate::server::{Conn, PairingRun, Parked, Session};
+use crate::state::{self, LANES};
 use crate::transport::{Failure, Uncertain};
-use hfx_proto::devices::{self, CommandRefusal};
+use hfx_proto::devices::{self, CommandRefusal, Kind, pairing_command};
 use hfx_proto::errors::{ErrorCode, rpc_error_with};
 use hfx_proto::ids::{
-    ComponentVersion, HexBytes, LeaseId, MonotonicMs, ReportHex, RequestId, RouteToken, Sequence,
-    ServerInstanceId,
+    ComponentVersion, ErrorCodeText, HexBytes, LeaseId, MonotonicMs, ReportHex, RequestId,
+    RouteToken, Sequence, ServerInstanceId,
 };
 use hfx_proto::messages::{
     AcquireLease, Bench, BenchOutcome, BenchQuery, BenchResult, BenchSample, Capture, CaptureKind,
-    CaptureLane, CaptureResult, CaptureSource, Empty, Hello, Inventory, Lane, LeaseOutcome,
-    LeaseRenewed, LeaseResult, ProbeReceiver, ReceiverProbe, ReleaseLease, RenewLease, RouteList,
+    CaptureLane, CaptureResult, CaptureSource, DeviceKind, Empty, Hello, Inventory, Lane,
+    LeaseOutcome, LeaseRenewed, LeaseResult, MAX_PAIRING_EVENTS, Pairing, PairingEnd,
+    PairingResult, PairingStep, ProbeReceiver, ReceiverProbe, ReleaseLease, RenewLease, RouteList,
     Snapshot, Transact, TransactOutcome, TransactResult, WaitParams, WaitResult, Welcome,
 };
-use hfx_proto::negotiation::{FEATURE_BENCH_INTERVAL, negotiate};
+use hfx_proto::negotiation::{FEATURE_BENCH_INTERVAL, FEATURE_SETTINGS, negotiate};
 use hfx_proto::report::{self, Report};
 use hfx_proto::rpc::{Call, decode_request, encode_error, encode_result};
 use serde::Serialize;
 
-fn reply<T: Serialize>(conn: &mut Conn, id: &RequestId, result: &T) {
+pub(crate) fn reply<T: Serialize>(conn: &mut Conn, id: &RequestId, result: &T) {
     match encode_result(id, result) {
         Ok(bytes) => conn.send(&bytes),
         Err(_) => error(conn, id, ErrorCode::Internal),
     }
 }
 
-fn error(conn: &mut Conn, id: &RequestId, code: ErrorCode) {
+pub(crate) fn error(conn: &mut Conn, id: &RequestId, code: ErrorCode) {
     error_with(conn, id, code, None);
 }
 
@@ -58,6 +59,20 @@ fn not_sent(code: ErrorCode) -> TransactResult {
         response: None,
         code: Some(code.text()),
     }
+}
+
+/// What to tell the user about how a pairing step ended. A look's last
+/// report counts the devices it found.
+fn pairing_code(end: PairingEnd, look: bool, events: &[HexBytes]) -> Option<ErrorCodeText> {
+    let last = events.last().map(HexBytes::as_slice);
+    let code = match (end, last) {
+        (PairingEnd::Done, Some([_, 0x37, 2, 0, ..])) => ErrorCode::NothingFound,
+        (PairingEnd::TimedOut, _) if look => ErrorCode::NothingFound,
+        (PairingEnd::TimedOut, _) => ErrorCode::PairingTimedOut,
+        (PairingEnd::Refused, _) => ErrorCode::PairingRefused,
+        _ => return None,
+    };
+    Some(code.text())
 }
 
 fn sample(result: Result<Report, Failure>, gets: u8, elapsed_us: u32) -> BenchSample {
@@ -137,7 +152,10 @@ impl Bridge {
             return error(conn, &id, ErrorCode::FeatureUnavailable);
         }
         match call {
-            Call::Snapshot => self.snapshot(conn, &id),
+            Call::Snapshot => {
+                let extras = enabled(FEATURE_SETTINGS);
+                self.snapshot(conn, &id, extras);
+            }
             Call::Wait(params) => self.wait(conn, id, &params),
             Call::ListRoutes => {
                 self.settle();
@@ -154,6 +172,8 @@ impl Bridge {
             Call::Bench(params) => self.bench(conn, id, params),
             Call::Capture(params) => self.capture_request(conn, id, &params),
             Call::ProbeReceiver(params) => self.probe_receiver(conn, id, &params),
+            Call::Pairing(params) => self.pairing(conn, id, &params),
+            Call::Settings(params) => self.settings(conn, id, &params),
             Call::Hello(_) | Call::Unknown(_) => error(conn, &id, ErrorCode::FeatureUnavailable),
         }
     }
@@ -188,13 +208,19 @@ impl Bridge {
         conn.session = Some(Session { hello, welcome });
     }
 
-    fn snapshot(&mut self, conn: &mut Conn, id: &RequestId) {
+    fn snapshot(&mut self, conn: &mut Conn, id: &RequestId, extras: bool) {
         self.settle();
+        let mut receivers = self.receiver_infos(true);
+        // A client that didn't ask for the feature may not know the field.
+        for d in receivers.iter_mut().flat_map(|r| &mut r.devices) {
+            let entry = devices::device(d.product_id).filter(|_| extras);
+            d.extras = entry.and_then(devices::Device::extras);
+        }
         let snapshot = Snapshot {
             revision: seq(self.state_rev),
             now_ms: ms(self.now),
             transport: self.transport.kind(),
-            receivers: self.receiver_infos(true),
+            receivers,
         };
         reply(conn, id, &snapshot);
     }
@@ -305,7 +331,9 @@ impl Bridge {
             .map(|c| c.id)
             .collect();
         for id in due {
-            self.answer_parked(id, true);
+            if !self.pairing_stop(id) {
+                self.answer_parked(id, true);
+            }
         }
     }
 
@@ -687,5 +715,269 @@ impl Bridge {
             conn.parked = None;
             reply(conn, &id, &result);
         }
+    }
+
+    // ------------------------------------------------------------ pairing
+
+    /// The connection whose look or pair runs on the receiver, what stops
+    /// it and what it pairs.
+    pub(crate) fn pairing_on(&self, rx: u64) -> Option<(u64, Report, Option<u16>)> {
+        self.conns.values().find_map(|c| match &c.parked {
+            Some(Parked::Pairing(run)) if run.rx == rx => Some((c.id, run.stop, run.pair)),
+            _ => None,
+        })
+    }
+
+    fn pairing_log(&self, rx: u64, what: &str) {
+        if let Some(r) = self.receivers.get(&rx) {
+            eprintln!("receiver {}: pairing: {what}", r.id);
+        }
+    }
+
+    fn pairing_send(&mut self, rx: u64, request: Report, origin: Origin) -> bool {
+        let wait = crate::wire::FIRST_GET_DELAY_US;
+        self.submit(rx, Lane::Pointer, request, 1_000, wait, origin)
+            .is_ok()
+    }
+
+    fn pairing(&mut self, conn: &mut Conn, id: RequestId, params: &Pairing) {
+        let mut receivers = self.receivers.iter();
+        let rx = receivers.find(|(_, r)| r.id == params.receiver_id.as_str());
+        let Some(rx) = rx.map(|(rx, _)| *rx).filter(|rx| self.usable(*rx)) else {
+            return error(conn, &id, ErrorCode::NothingSent);
+        };
+        let running = self.pairing_on(rx);
+        // Both devices drop for a moment while the receiver looks or pairs.
+        // An app's lease keeps them, the bridge's own and OpenRazer's don't.
+        let holder = |lane| self.leases.on_device(rx, lane).map(|l| &l.holder);
+        let held = LANES.map(|l| matches!(holder(l), Some(Holder::Client { .. })));
+        let busy = if running.is_some() {
+            Some(ErrorCode::PairingRunning)
+        } else {
+            held.contains(&true).then_some(ErrorCode::PairingHeld)
+        };
+        let pid = params.product_id.filter(|pid| devices::pairable(*pid));
+        let looks = match params.kind {
+            Some(DeviceKind::Mouse) => Some(Kind::Mouse),
+            Some(DeviceKind::Keyboard) => Some(Kind::Keyboard),
+            _ => None,
+        };
+        let kind = looks.unwrap_or(devices::pairing_kind(pid));
+        let pair = match (params.step, params.product_id, params.kind) {
+            (PairingStep::Look, None, Some(_)) if looks.is_some() => None,
+            (PairingStep::Pair, Some(_), None) if pid.is_some() => pid,
+            (PairingStep::Stop, None, None) => {
+                // With nothing running, looking for a mouse is stopped, as
+                // Synapse's cancel does.
+                let look = pairing_command(false, Kind::Mouse, None);
+                let stop = running.map_or(look, |(_, stop, _)| stop);
+                let asker = Origin::PairingStop(Some((conn.id, id.clone(), None)));
+                if !self.pairing_send(rx, stop, asker) {
+                    return error(conn, &id, ErrorCode::NothingSent);
+                }
+                conn.parked = Some(Parked::Job);
+                self.pairing_log(rx, "stop");
+                if let Some((running, ..)) = running {
+                    self.pairing_end(running, PairingEnd::Stopped);
+                }
+                return;
+            }
+            (PairingStep::Unpair, Some(pid), None) if devices::pairable(pid) && busy.is_none() => {
+                let asker = Origin::PairingStop(Some((conn.id, id.clone(), Some(pid))));
+                if !self.pairing_send(rx, devices::unpair_command(pid), asker) {
+                    return error(conn, &id, ErrorCode::NothingSent);
+                }
+                conn.parked = Some(Parked::Job);
+                self.pairing_log(rx, &format!("unpair 1532:{pid:04x}"));
+                return;
+            }
+            // Something is in the way, which is the answer below.
+            (PairingStep::Unpair, Some(_), None) if pid.is_some() => pid,
+            (PairingStep::Pair | PairingStep::Unpair, Some(_), None) => {
+                return error(conn, &id, ErrorCode::NotPairable);
+            }
+            _ => return error(conn, &id, ErrorCode::InvalidRequest),
+        };
+        if let Some(code) = busy {
+            return error(conn, &id, code);
+        }
+        let start = pairing_command(true, kind, pair);
+        if !self.pairing_send(rx, start, Origin::PairingStart(conn.id)) {
+            return error(conn, &id, ErrorCode::NothingSent);
+        }
+        for lane in LANES {
+            self.leases.end_device(rx, lane);
+            self.leases.take_internal(rx, lane, &Holder::Pairing);
+        }
+        let deadline = self.now + self.pairing_limit_ms;
+        let run = PairingRun {
+            id,
+            rx,
+            pair,
+            stop: pairing_command(false, kind, pair),
+            answer: None,
+            events: Vec::new(),
+            started: false,
+            ended: None,
+            deadline,
+        };
+        conn.parked = Some(Parked::Pairing(Box::new(run)));
+        let who = conn.session.as_ref().map(|s| s.hello.client_name.as_str());
+        let look = format!("look, {kind:?} slot");
+        let what = pair.map_or(look, |pid| format!("pair 1532:{pid:04x}"));
+        self.pairing_log(rx, &format!("{what}, for {}", who.unwrap_or("?")));
+    }
+
+    pub(crate) fn pairing_started(&mut self, conn_id: u64, result: Result<Report, Failure>) {
+        let answer = result.ok();
+        let parked = self.conns.get_mut(&conn_id).and_then(|c| c.parked.as_mut());
+        // Gone with its connection, which sent the stop.
+        let Some(Parked::Pairing(run)) = parked else {
+            return;
+        };
+        run.answer = Some(answer.map(ReportHex::from_bytes));
+        let (rx, stop, started, ended) = (run.rx, run.stop, run.started, run.ended);
+        let status = answer.map(|a| a[report::STATUS]);
+        let said = status.map_or("no answer".into(), |s| format!("status {s:02x}"));
+        self.pairing_log(rx, &said);
+        // An answer gets lost now and then. The start report is enough.
+        if !status.map_or(started, |s| s == report::STATUS_SUCCESS) {
+            self.pairing_send(rx, stop, Origin::PairingStop(None));
+            self.pairing_end(conn_id, PairingEnd::Refused);
+        } else if let Some(end) = ended {
+            self.pairing_end(conn_id, end);
+        }
+    }
+
+    /// A stop's or unpair's answer. An unpair the receiver didn't take
+    /// ends refused.
+    pub(crate) fn pairing_stopped(
+        &mut self,
+        rx: u64,
+        asker: Option<(u64, RequestId, Option<u16>)>,
+        result: Result<Report, Failure>,
+    ) {
+        let answer = result.ok();
+        let status = answer.map(|a| a[report::STATUS]);
+        let said = status.map_or("no answer".into(), |s| format!("status {s:02x}"));
+        let unpaired = asker.as_ref().and_then(|(.., pid)| *pid);
+        let what = unpaired.map_or("stop", |_| "unpair");
+        self.pairing_log(rx, &format!("{what}: {said}"));
+        // Whatever the answer: it may have got lost.
+        if let Some(pid) = unpaired {
+            self.slots_changed(rx, pid, false);
+        }
+        let Some((conn_id, id, _)) = asker else {
+            return;
+        };
+        if let Some(conn) = self.conns.get_mut(&conn_id) {
+            conn.parked = None;
+            let end = match status {
+                _ if unpaired.is_none() => PairingEnd::Stopped,
+                Some(report::STATUS_SUCCESS) => PairingEnd::Done,
+                _ => PairingEnd::Refused,
+            };
+            let result = PairingResult {
+                end,
+                answer: answer.map(ReportHex::from_bytes),
+                events: Vec::new(),
+                code: pairing_code(end, false, &[]),
+            };
+            reply(conn, &id, &result);
+        }
+    }
+
+    /// A report about looking (05 37) or pairing (05 36), then its state:
+    /// 1 started, 2 ended or paired, 3 timed out, 4 stopped.
+    pub(crate) fn pairing_report(&mut self, rx: u64, head: &[u8]) {
+        // 0x05 on the mouse's slot, 0x09 on the keyboard's.
+        let [0x05 | 0x09, event @ (0x36 | 0x37), state, ..] = *head else {
+            return;
+        };
+        self.pairing_log(rx, &format!("report {}", hfx_proto::ids::lower_hex(head)));
+        let Some((conn_id, _, pair)) = self.pairing_on(rx) else {
+            return;
+        };
+        let parked = self.conns.get_mut(&conn_id).and_then(|c| c.parked.as_mut());
+        let Some(Parked::Pairing(run)) = parked else {
+            return;
+        };
+        if run.events.len() < MAX_PAIRING_EVENTS {
+            run.events
+                .push(HexBytes::new(head.to_vec()).expect("16 bytes at most"));
+        }
+        if (event == 0x36) != pair.is_some() {
+            return;
+        }
+        let end = match state {
+            1 => return run.started = true,
+            2 => PairingEnd::Done,
+            3 => PairingEnd::TimedOut,
+            4 => PairingEnd::Stopped,
+            _ => return,
+        };
+        if run.answer.is_none() {
+            // Before its start, it's the step before that ended.
+            run.ended = run.started.then_some(end);
+        } else {
+            self.pairing_end(conn_id, end);
+        }
+    }
+
+    /// Stops the look or pair parked on a connection, at the limit or when
+    /// the connection goes. False when none is.
+    pub(crate) fn pairing_stop(&mut self, conn_id: u64) -> bool {
+        let Some((rx, stop)) = self.conns.get(&conn_id).and_then(|c| match &c.parked {
+            Some(Parked::Pairing(run)) => Some((run.rx, run.stop)),
+            _ => None,
+        }) else {
+            return false;
+        };
+        self.pairing_send(rx, stop, Origin::PairingStop(None));
+        self.pairing_end(conn_id, PairingEnd::TimedOut);
+        true
+    }
+
+    fn pairing_end(&mut self, conn_id: u64, end: PairingEnd) {
+        let Some(conn) = self.conns.get_mut(&conn_id) else {
+            return;
+        };
+        let Some(Parked::Pairing(run)) = conn.parked.take_if(|p| matches!(p, Parked::Pairing(_)))
+        else {
+            return;
+        };
+        let (rx, run) = (run.rx, *run);
+        let result = PairingResult {
+            end,
+            answer: run.answer.flatten(),
+            code: pairing_code(end, run.pair.is_none(), &run.events),
+            events: run.events,
+        };
+        reply(conn, &run.id, &result);
+        for lane in LANES {
+            self.release_internal(rx, lane, &Holder::Pairing);
+        }
+        self.pairing_log(rx, &format!("ended, {end:?}"));
+        if let (PairingEnd::Done, Some(pid)) = (end, run.pair) {
+            self.slots_changed(rx, pid, true);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pairing_codes() {
+        let code = |end, look| pairing_code(end, look, &[]).map(|c| c.as_str().to_owned());
+        assert_eq!(code(PairingEnd::Refused, true).as_deref(), Some("HFX-118"));
+        assert_eq!(code(PairingEnd::TimedOut, true).as_deref(), Some("HFX-116"));
+        assert_eq!(
+            code(PairingEnd::TimedOut, false).as_deref(),
+            Some("HFX-117")
+        );
+        assert_eq!(code(PairingEnd::Done, true), None);
+        assert_eq!(code(PairingEnd::Stopped, true), None);
     }
 }

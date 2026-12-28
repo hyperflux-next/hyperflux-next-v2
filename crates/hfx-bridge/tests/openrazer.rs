@@ -10,10 +10,12 @@ use hfx_bridge::uhid::{self, Written};
 use hfx_proto::client::Client;
 use hfx_proto::devices::Command;
 use hfx_proto::messages::{
-    Charge, DeviceInfo, Lane, OpenRazerState, Slot, Snapshot, TransactOutcome,
+    Charge, DeviceInfo, Lane, Level, OpenRazerState, Pairing, PairingResult, PairingStep,
+    SettingValues, Settings, SettingsResult, Slot, Snapshot, TransactOutcome,
 };
 use hfx_proto::openrazer::{DESCRIPTOR, Uncertainty, envelope, parse_envelope};
 use hfx_proto::report::{self, Report};
+use hfx_proto::rpc::Call;
 use std::os::unix::net::UnixDatagram;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -794,11 +796,19 @@ fn every_catalog_device() {
         let lease = common::lease(&mut c, &token);
         let sizes = |m: &'static Command| m.sizes.iter().map(|n| (m.class, m.id, *n));
         let listed = entry.commands.iter().flat_map(sizes);
-        for (class, id, size) in listed.chain([(0x05, 0x01, 1)]) {
-            let request = report::build(0xff, class, id, &[0; 80][..usize::from(size)]);
+        // No device lists this one.
+        let unlisted = (0x05, 0x01, 1);
+        for (class, id, size) in listed.chain([unlisted]) {
+            let mut args = [0; 80];
+            // An assignment needs a button or key.
+            if class == 0x02 && matches!(id, 0x0c | 0x0d) {
+                args[1] = 1;
+            }
+            let request = report::build(0xff, class, id, &args[..usize::from(size)]);
             let result = c.transact(&lease, &token, &request, timeout).unwrap();
             let sent = result.outcome != TransactOutcome::NotSent;
-            assert_eq!(sent, class != 0x05, "{pid:04x} {class:02x}/{id:02x}");
+            let expected = (class, id, size) != unlisted;
+            assert_eq!(sent, expected, "{pid:04x} {class:02x}/{id:02x}");
         }
         c.release_lease(&lease).unwrap();
     }
@@ -824,6 +834,27 @@ fn keyboard_back_at_once() {
     );
     assert_eq!(rig.serial_reads(Lane::Keyboard), reads + 1);
     assert_eq!(again.phys(), keyboard.phys());
+}
+
+#[test]
+fn unpaired_keyboard_goes() {
+    let rig = Rig::new();
+    let keyboard = rig.device(0x0296);
+    let mut c = rig.h.client(&["pairing"]);
+    let unpair = Pairing {
+        receiver_id: c.snapshot().unwrap().receivers[0].receiver_id.clone(),
+        step: PairingStep::Unpair,
+        product_id: Some(0x0296),
+        kind: None,
+    };
+    let call = Call::Pairing(unpair);
+    let _: PairingResult = c.call(call, Duration::from_secs(5)).unwrap();
+    assert_eq!(keyboard.recv(3000), Some(Written::Destroy));
+    // Its serial isn't asked for again. Sleeping, it would be every 100 ms
+    // at first.
+    let sent = rig.h.sim.unrouted(0).len();
+    std::thread::sleep(Duration::from_millis(700));
+    assert_eq!(rig.h.sim.unrouted(0).len(), sent);
 }
 
 #[test]
@@ -896,4 +927,45 @@ fn requests_wait_for_battery_query() {
     assert!(battery_queries() > before, "the bridge never asked");
     let turned_away = answers.iter().filter(|a| a[0] != 2).count();
     assert_eq!(turned_away, 0);
+}
+
+#[test]
+fn settings_between_frames() {
+    // OpenRazer draws on the mouse without a pause while an app changes a
+    // setting. No row is turned away.
+    let rig = Rig::new();
+    let mouse = rig.device(0x00cd);
+    let mut c = rig.h.client(&["settings"]);
+    let on = |s: &Snapshot| common::device(s, 0, Lane::Pointer).is_some_and(|d| d.controllable);
+    let receiver_id = common::until(&mut c, 5, on).receivers[0]
+        .receiver_id
+        .clone();
+    let app = std::thread::spawn(move || {
+        [Level::High, Level::Low, Level::High].map(|level| {
+            let set = SettingValues {
+                reel_speed: Some(level),
+                ..SettingValues::default()
+            };
+            let params = Settings {
+                receiver_id: receiver_id.clone(),
+                product_id: 0x00cd,
+                profile: None,
+                set: Some(set),
+            };
+            let result = c.call::<SettingsResult>(Call::Settings(params), Duration::from_secs(5));
+            result.unwrap().settings.reel_speed == Some(level)
+        })
+    });
+    let mut rows = 0;
+    for id in (10..).step_by(2) {
+        let done = app.is_finished();
+        let row = report::build(0x1f, 0x0f, 0x03, &[id as u8; 44]);
+        assert_eq!(mouse.query(id, &row)[0], 2, "row {rows}");
+        rows += 1;
+        if done {
+            break;
+        }
+    }
+    assert_eq!(app.join().unwrap(), [true; 3]);
+    assert!(rows > 10, "{rows}");
 }

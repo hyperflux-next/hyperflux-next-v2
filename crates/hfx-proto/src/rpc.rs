@@ -18,12 +18,14 @@ use crate::ids::RequestId;
 use crate::messages::{
     AcquireLease, Bench, BenchResult, Capture, CaptureResult, Empty, Hello, LeaseOutcome,
     LeaseRenewed, LeaseResult, MAX_BENCH_SAMPLES, MAX_CAPTURE_EVENTS, MAX_DEVICES_PER_RECEIVER,
-    MAX_RECEIVERS, MAX_ROUTES, ProbeReceiver, ROUTE_REPORT_BYTES, ReceiverProbe, ReleaseLease,
-    RenewLease, Route, RouteAccess, RouteList, RouteState, RpcError, Snapshot, Transact,
-    TransactOutcome, TransactResult, WaitParams, WaitResult, Welcome,
+    MAX_PAIRING_EVENTS, MAX_RECEIVERS, MAX_ROUTES, Pairing, PairingResult, ProbeReceiver,
+    ROUTE_REPORT_BYTES, ReceiverProbe, ReleaseLease, RenewLease, Route, RouteAccess, RouteList,
+    RouteState, RpcError, Settings, SettingsResult, Snapshot, Transact, TransactOutcome,
+    TransactResult, WaitParams, WaitResult, Welcome,
 };
 use crate::negotiation::{
-    FEATURE_BENCH, FEATURE_CAPTURE, FEATURE_NATIVE_ROUTES, FEATURE_PROBE_RECEIVER, FEATURE_WAIT,
+    FEATURE_BENCH, FEATURE_CAPTURE, FEATURE_NATIVE_ROUTES, FEATURE_PAIRING, FEATURE_PROBE_RECEIVER,
+    FEATURE_SETTINGS, FEATURE_WAIT,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -43,10 +45,12 @@ pub enum Method {
     Bench,
     Capture,
     ProbeReceiver,
+    Pairing,
+    Settings,
 }
 
 impl Method {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 13] = [
         Self::Hello,
         Self::Snapshot,
         Self::Wait,
@@ -58,6 +62,8 @@ impl Method {
         Self::Bench,
         Self::Capture,
         Self::ProbeReceiver,
+        Self::Pairing,
+        Self::Settings,
     ];
 
     #[must_use]
@@ -74,6 +80,8 @@ impl Method {
             Self::Bench => "bench",
             Self::Capture => "capture",
             Self::ProbeReceiver => "probe-receiver",
+            Self::Pairing => "pairing",
+            Self::Settings => "settings",
         }
     }
 
@@ -97,6 +105,8 @@ impl Method {
             Self::Bench => Some(FEATURE_BENCH),
             Self::Capture => Some(FEATURE_CAPTURE),
             Self::ProbeReceiver => Some(FEATURE_PROBE_RECEIVER),
+            Self::Pairing => Some(FEATURE_PAIRING),
+            Self::Settings => Some(FEATURE_SETTINGS),
         }
     }
 }
@@ -114,6 +124,8 @@ pub enum Call {
     Bench(Bench),
     Capture(Capture),
     ProbeReceiver(ProbeReceiver),
+    Pairing(Pairing),
+    Settings(Settings),
     /// Well-formed envelope, method name this version doesn't know.
     Unknown(String),
 }
@@ -133,6 +145,8 @@ impl Call {
             Self::Bench(_) => Method::Bench,
             Self::Capture(_) => Method::Capture,
             Self::ProbeReceiver(_) => Method::ProbeReceiver,
+            Self::Pairing(_) => Method::Pairing,
+            Self::Settings(_) => Method::Settings,
             Self::Unknown(_) => return None,
         })
     }
@@ -233,6 +247,8 @@ pub fn decode_request(payload: &[u8]) -> Result<Request, DecodeError> {
         Some(Method::Bench) => Call::Bench(params(raw.params)?),
         Some(Method::Capture) => Call::Capture(params(raw.params)?),
         Some(Method::ProbeReceiver) => Call::ProbeReceiver(params(raw.params)?),
+        Some(Method::Pairing) => Call::Pairing(params(raw.params)?),
+        Some(Method::Settings) => Call::Settings(params(raw.params)?),
         None => {
             if raw.method.is_empty() || raw.method.len() > MAX_METHOD_NAME {
                 return Err(DecodeError::NotCanonical(
@@ -277,6 +293,8 @@ pub fn encode_request(request: &Request) -> Result<Vec<u8>, EncodeError> {
         Call::Bench(p) => (Method::Bench, to_json(p)?),
         Call::Capture(p) => (Method::Capture, to_json(p)?),
         Call::ProbeReceiver(p) => (Method::ProbeReceiver, to_json(p)?),
+        Call::Pairing(p) => (Method::Pairing, to_json(p)?),
+        Call::Settings(p) => (Method::Settings, to_json(p)?),
         Call::Unknown(name) => return Err(EncodeError::Json(format!("unknown method {name}"))),
     };
     finish(format!(
@@ -330,6 +348,16 @@ impl Validate for Empty {}
 impl Validate for WaitResult {}
 impl Validate for LeaseRenewed {}
 impl Validate for ReceiverProbe {}
+impl Validate for SettingsResult {}
+
+impl Validate for PairingResult {
+    fn validate(&self) -> Result<(), &'static str> {
+        if self.events.len() > MAX_PAIRING_EVENTS {
+            return Err("too many pairing events");
+        }
+        Ok(())
+    }
+}
 
 impl Validate for Welcome {
     fn validate(&self) -> Result<(), &'static str> {

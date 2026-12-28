@@ -53,7 +53,9 @@ the serial, not the serial itself.
 Everything else comes from apps (OpenRazer, OpenRGB, `hyperfluxctl`).
 That means commands in the device's command list, and the fixed
 read-only queries of `bench` and `probe receiver`, which run when you ask
-and at no other time.
+and at no other time. `hyperfluxctl pair` has the bridge send the receiver
+its commands for looking, pairing and unpairing, and nothing else sends
+them.
 
 With Full, OpenRazer's lighting also reaches the devices through the
 keeper and the bridge. For Ripple and other effects that light the keys
@@ -151,7 +153,9 @@ What each one holds:
   product ids in it. The rest of that list, which could tell one receiver
   from another, is left out.
 - `report` has what `devices`, a guided capture, `bench --defaults`,
-  Doctor and `probe receiver` print. From this boot's journal it adds the
+  Doctor and `probe receiver` print. It has each device's answers on what
+  its buttons or keys do (a key's function, never what was typed with it).
+  From this boot's journal it adds the
   bridge and keeper lines about OpenRazer, refused commands, serial
   reads, a device on its cable and the keeper. When the journal is long,
   it takes them from the last 64 KiB.

@@ -138,6 +138,8 @@ OpenRazer = _record("OpenRazer", ("state", _word("live", "cable", "starting", "r
                     ("reason", _null(_text(1, 512))))
 Exchanges = _record("Exchanges", ("sent", _U32), ("first_read", _U32), ("reread_other", _U32),
                     ("reread_busy", _U32), ("no_answer", _U32))
+Extras = _record("Extras", ("settings", _items(_text(1, 64), 32)), ("buttons", _flag), ("macros", _flag),
+                 ("profiles", _U8))
 Device = _record(
     "Device",
     ("device_id", _text()), ("lane", _LANE), ("kind", _KIND), ("vendor_id", _U16), ("product_id", _U16),
@@ -148,7 +150,7 @@ Device = _record(
     ("controllable", _flag), ("controlled_by", _null(_text())), ("battery", Battery.decode),
     ("first_get", _null(FirstGet.decode)), ("refused", _null(_items(Refused.decode, 16))),
     ("slot", _null(_word("connected", "not-connected"))), ("openrazer", _null(OpenRazer.decode)),
-    ("exchanges", _null(Exchanges.decode)),
+    ("exchanges", _null(Exchanges.decode)), ("extras", _null(Extras.decode)),
 )
 Receiver = _record(
     "Receiver",

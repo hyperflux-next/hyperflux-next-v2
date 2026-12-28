@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# hyperflux-next-settings runs as the user and talks to a device on its cable
+# or its own dongle through the hidraw node of the interface that takes
+# OpenRazer's reports. OpenRazer's rules give its group the device's input
+# and sysfs files, and this gives the same group that one node.
+#
+# udev matches all ATTRS keys of one rule against the same parent device.
+# The ids sit on the USB device and the interface number on the interface.
+
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1532", ATTRS{idProduct}=="00cc|00cd", GOTO="hyperflux_next_settings_0"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1532", ATTRS{idProduct}=="0296", GOTO="hyperflux_next_settings_2"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1532", ATTRS{idProduct}=="0298", GOTO="hyperflux_next_settings_3"
+GOTO="hyperflux_next_settings_end"
+
+LABEL="hyperflux_next_settings_0"
+ATTRS{bInterfaceNumber}=="00", GROUP="plugdev", MODE="0660"
+GOTO="hyperflux_next_settings_end"
+
+LABEL="hyperflux_next_settings_2"
+ATTRS{bInterfaceNumber}=="02", GROUP="plugdev", MODE="0660"
+GOTO="hyperflux_next_settings_end"
+
+LABEL="hyperflux_next_settings_3"
+ATTRS{bInterfaceNumber}=="03", GROUP="plugdev", MODE="0660"
+
+LABEL="hyperflux_next_settings_end"

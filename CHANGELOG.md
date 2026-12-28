@@ -2,6 +2,46 @@
 
 Each section is also the release's notes on GitHub.
 
+## 1.1.0
+
+Reboot after updating Full: its OpenRazer driver changes, and Doctor
+reports HFX-401 until you do. On Core, a restart of the bridge and keeper
+is enough. Doctor reports HFX-214 until the new bridge runs.
+
+### Added
+
+- Apps can read and change the tested mouse's and keyboard's own settings
+  by name, and the lights go on meanwhile.
+- The Basilisk V3 Pro 35K's tracking distance is one of them.
+- The bridge tells apps which of these settings a device has.
+- A new package, `hyperflux-next-v2-settings`, does the same for these two
+  devices on a cable or their own dongle. It needs no receiver.
+- Apps can change what the 35K's buttons and the DeathStalker V2 Pro TKL's
+  keys do.
+- The 35K's own profiles can be made, switched, named and deleted. The
+  DeathStalker's can be read.
+- Macros can be stored on both.
+- Apps can ask the other checked mice and keyboards what each button or
+  key does.
+- `hyperfluxctl report` includes what each button or key does.
+- `hyperfluxctl pair` finds, pairs and unpairs a mouse or a keyboard, so
+  the tested and checked devices no longer need Synapse for that.
+- Six codes, HFX-113 to HFX-118, say why pairing didn't start or finish.
+- The guide has a page on pairing.
+- HFX-401 has a way to load the new drivers without a reboot.
+
+### Changed
+
+- The OpenRazer driver prints a repeated warning at most ten times in five
+  seconds.
+
+### Signing key
+
+Same key as 1.0.0:
+
+- primary: `2068 74CA DD1B 64B3 2483  E2A8 5FC5 921D E97A F7AA`
+- signing subkey: `69F3 5BC0 4765 FB65 A86C  D4C9 3E3C 3891 CB26 21D9`
+
 ## 1.0.9
 
 Reboot after updating Full. The OpenRazer driver changes, and Doctor

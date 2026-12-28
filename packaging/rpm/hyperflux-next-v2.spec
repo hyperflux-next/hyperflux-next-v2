@@ -27,7 +27,7 @@
 %global old_names 1:1.0.1
 
 Name:           hyperflux-next-v2
-Version:        1.0.9
+Version:        1.1.0
 Release:        1%{?dist}
 Summary:        Razer devices on a HyperFlux V2 receiver
 License:        GPL-2.0-only
@@ -128,6 +128,19 @@ Recommends:     hyperflux-next-v2-openrgb-plugin = %{version}-%{release}
 The udev rules and module list that let the HyperFlux Next V2 bridge offer
 the paired devices to OpenRazer apps such as Polychromatic.
 
+%package settings
+Summary:        Settings of Razer devices that OpenRazer has no command for
+License:        GPL-2.0-only AND (MIT OR Apache-2.0)
+Requires:       %{udev_package}
+Enhances:       openrazer-daemon
+
+%description settings
+The hyperflux-next-settings command reads and changes settings a Razer
+device keeps itself, such as the tracking distance and the charge limit,
+while the device is on its cable or its own dongle. Desktop apps run it, and
+it takes turns with OpenRazer. It needs no HyperFlux V2 receiver and none of
+the other HyperFlux Next V2 packages.
+
 %if 0%{?fedora}
 %package openrgb-plugin
 Summary:        HyperFlux Next V2 plugin for OpenRGB
@@ -160,7 +173,7 @@ OPENRGB_ARCHIVE=%{SOURCE2} %{hfx_make} openrgb-plugin
 %endif
 
 %install
-for package in linux openrazer-dkms full %{?fedora:openrgb-plugin}; do
+for package in linux openrazer-dkms full settings %{?fedora:openrgb-plugin}; do
     %{hfx_make} DESTDIR=%{buildroot} install-$package
 done
 %if 0%{?fedora}
@@ -240,6 +253,12 @@ if [ -d /run/systemd/system ]; then
     udevadm control --reload || :
 fi
 
+%post settings
+if [ -d /run/systemd/system ]; then
+    udevadm control --reload || :
+    udevadm trigger --action=change --subsystem-match=hidraw || :
+fi
+
 %files linux
 %license LICENSE target/LICENSE-rust-crates
 %{_bindir}/hyperfluxctl
@@ -286,6 +305,12 @@ fi
 %{_udevrulesdir}/70-hyperflux-next-openrazer-keys.rules
 %{_modulesloaddir}/hyperflux-next-openrazer.conf
 
+%files settings
+%license LICENSE target/LICENSE-rust-crates
+%{_bindir}/hyperflux-next-settings
+%{_mandir}/man1/hyperflux-next-settings.1*
+%{_udevrulesdir}/99-hyperflux-next-settings.rules
+
 %if 0%{?fedora}
 %files openrgb-plugin
 %license LICENSE integrations/openrgb/LICENSE-nlohmann-json
@@ -295,5 +320,5 @@ fi
 %endif
 
 %changelog
-* Sat Dec 26 2026 offalexjackson777-stack <offalexjackson777-stack@users.noreply.github.com> - 1.0.9-1
-- HyperFlux Next V2 1.0.9
+* Sun Dec 27 2026 offalexjackson777-stack <offalexjackson777-stack@users.noreply.github.com> - 1.1.0-1
+- HyperFlux Next V2 1.1.0

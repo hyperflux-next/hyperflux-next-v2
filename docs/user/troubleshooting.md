@@ -196,7 +196,8 @@ Close the other lighting app and try again.
 ### HFX-106
 
 Too many connections or holds were open at once, and the bridge did not
-start the operation. Wait a moment and try again. If you see this a lot,
+start the operation. Or two apps wanted the same device's settings at the
+same time. Wait a moment and try again. If you see this a lot,
 close the apps you are not using.
 
 ### HFX-107
@@ -207,7 +208,7 @@ get the new handle by themselves. If one doesn't, refresh or restart it.
 ### HFX-108
 
 Either HyperFlux Next V2 does not know the device, or the device does not
-support the query the app sent. `hyperfluxctl devices` shows what each
+support the query or setting the app asked for. `hyperfluxctl devices` shows what each
 device supports. The [hardware list](hardware.md) has the devices
 HyperFlux Next V2 can control.
 
@@ -215,6 +216,7 @@ HyperFlux Next V2 can control.
 
 Nothing went out to the device. Either it is out of reach, or it has been
 silent since the receiver was plugged in or since the system resumed. A
+device that sleeps isn't woken to read or change its settings either. A
 receiver that is not writable causes the same error. Wake the device and
 wait until `hyperfluxctl devices` shows it `online`, then try again.
 
@@ -236,6 +238,56 @@ One of the bridge's internal checks failed, and it stopped the operation.
 Create a support bundle and [report it](#asking-for-help). Restarting the
 bridge (`sudo systemctl restart hyperflux-next-bridge.service`) usually
 gets things going again.
+
+### HFX-113
+
+The receiver does one look or pair at a time, and one is still running.
+Each ends after 65 seconds at most. `hyperfluxctl pair stop` ends it now.
+
+### HFX-114
+
+OpenRGB, Polychromatic or another app controls the mouse or the keyboard.
+Both can drop out for a moment while the receiver looks for a device, which
+would break off whatever the app is sending. `hyperfluxctl devices` names
+the app. Close it and run the command again.
+
+### HFX-115
+
+`hyperfluxctl pair` takes the wireless ids of tested and checked devices,
+such as `00cd`. Look yours up in the [hardware list](hardware.md), under
+"Through the receiver". The cable has another id, which won't work here.
+Devices marked listed can only be paired in Synapse for now.
+
+### HFX-116
+
+The receiver looked, and no mouse (or keyboard) answered. Check these:
+
+- the device was awake: a sleeping mouse isn't found, even on the
+  receiver, so move it right before you look
+- for a keyboard, you pressed a key again and again during the whole look
+  (one held down may not wake it)
+- the switch is on 2.4 GHz, not off and not on Bluetooth
+- the cable is out, and so is the device's own dongle
+- the device is on the receiver or right next to it
+
+[Pairing](pairing.md) has the steps.
+
+### HFX-117
+
+The receiver waited a minute, and the device never answered. Look for it
+first with `hyperfluxctl pair look mouse` or `keyboard`, then pair it
+straight away, still tapping a key if it's a keyboard. If the look finds
+nothing, go through the list under [HFX-116](#hfx-116).
+
+### HFX-118
+
+The receiver refused the command or didn't answer it. If you were
+unpairing, check `hyperfluxctl devices` first: mine also refuses to unpair
+a keyboard that is already unpaired.
+
+Otherwise unplug the receiver, wait a few seconds, plug it back in and try
+again. If you get the code again, run `hyperfluxctl report` and
+[send me the file](#asking-for-help).
 
 ### HFX-201
 
@@ -424,10 +476,12 @@ other ids, and HyperFlux Next V2 does not support them.
 
 ### HFX-212
 
-The receiver answers, but its list of paired devices is empty. Pair your
-keyboard or mouse with it the way Razer describes. If you have done that
-already, move or click the device and run Doctor again. A device that is
-paired with another receiver, or runs on its own dongle, is not listed.
+The receiver answers, but its list of paired devices is empty. Find yours
+with `hyperfluxctl pair look mouse` or `hyperfluxctl pair look keyboard`,
+as [pairing](pairing.md) describes. If you have paired it already, move or
+click the device and run Doctor again. A device that is paired with another
+receiver, or runs on its own dongle, is not listed. One empty slot is fine:
+Doctor reports this code when both are.
 
 ### HFX-213
 
@@ -514,9 +568,28 @@ sudo rm -r /var/lib/dkms/hid-hyperflux-next
 
 One of `razerkbd`, `razermouse`, `razerkraken` or `razeraccessory` is
 missing or not loaded, or the kernel still has an older copy loaded. That is
-normal right after installing or updating Full. Reboot first. If Doctor
-still reports it afterwards, reinstall
+normal right after installing or updating Full: the new driver is on the
+disk, and the kernel keeps the old one until something loads the new one.
+Reboot first. If Doctor still reports it afterwards, reinstall
 `hyperflux-next-v2-openrazer-driver-dkms` (see [HFX-402](#hfx-402)).
+
+When Doctor says an older copy is loaded, you can also swap it without a
+reboot. Close OpenRGB and Polychromatic, then stop what uses the drivers,
+load the new ones and start everything again. It takes a second or two:
+
+```sh
+systemctl --user stop openrazer-daemon.service
+sudo systemctl stop hyperflux-next-keeper.service hyperflux-next-bridge.service
+sudo modprobe -r razerkbd razermouse razerkraken razeraccessory
+sudo modprobe -a razerkbd razermouse razerkraken razeraccessory
+sudo systemctl start hyperflux-next-bridge.service hyperflux-next-keeper.service
+systemctl --user start openrazer-daemon.service
+```
+
+The keyboard and mouse on the receiver keep working meanwhile. Razer
+devices on a cable drop for a second. If `modprobe -r` says a module is in
+use, an app still has a device open, and a reboot is quicker than finding
+it.
 
 A setting can also keep a driver from loading, such as a
 `blacklist razermouse` line in `/etc/modprobe.d` or `modprobe.blacklist=` on

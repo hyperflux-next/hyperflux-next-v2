@@ -6,6 +6,9 @@ For people using HyperFlux Next V2:
   [Ubuntu or Debian](user/install-apt.md),
   [Fedora or openSUSE](user/install-rpm.md)
 - [First run](user/first-run.md): status, apps, batteries, a status bar module
+- [Pairing](user/pairing.md) a mouse or a keyboard with the receiver
+- [Without the receiver](user/without-the-receiver.md): settings on a cable or
+  the device's own dongle
 - [Troubleshooting](user/troubleshooting.md), with every error code
 - [Hardware](user/hardware.md): which devices work, and in which apps
 - [Known limitations](user/limitations.md)

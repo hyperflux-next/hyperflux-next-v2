@@ -1,0 +1,197 @@
+Rate-limit the warnings a failing device repeats
+
+Since 0004 a device that is gone prints nothing. One that is still there
+but fails every request prints a line or three each time, and so does
+every malformed frame an app writes. An app that draws sends frames many
+times a second. Either one can fill the log.
+
+The warnings on those paths use printk_ratelimited(): ten lines in five
+seconds from each place, then one line with the number left out. The
+start of a problem still shows. Warnings about a single setting print as
+before.
+
+Applies to OpenRazer 3.12.5 (f7626d0003e03a43f7ea8b449140c81426dc3eb2)
+after 0001 to 0004.
+
+diff --git a/driver/razeraccessory_driver.c b/driver/razeraccessory_driver.c
+index 9a9dc5d..d0b25a0 100644
+--- a/driver/razeraccessory_driver.c
++++ b/driver/razeraccessory_driver.c
+@@ -987,7 +987,7 @@ static ssize_t razer_attr_write_matrix_custom_frame(struct device *dev, struct d
+ 
+     while(offset < count) {
+         if(offset + 3 > count) {
+-            printk(KERN_ALERT "razeraccessory: Wrong Amount of data provided: Should be ROW_ID, START_COL, STOP_COL, N_RGB\n");
++            printk_ratelimited(KERN_ALERT "razeraccessory: Wrong Amount of data provided: Should be ROW_ID, START_COL, STOP_COL, N_RGB\n");
+             return -EINVAL;
+         }
+ 
+@@ -997,14 +997,14 @@ static ssize_t razer_attr_write_matrix_custom_frame(struct device *dev, struct d
+ 
+         // Validate parameters
+         if(start_col > stop_col) {
+-            printk(KERN_ALERT "razeraccessory: Start column (%u) is greater than end column (%u)\n", start_col, stop_col);
++            printk_ratelimited(KERN_ALERT "razeraccessory: Start column (%u) is greater than end column (%u)\n", start_col, stop_col);
+             return -EINVAL;
+         }
+ 
+         row_length = ((stop_col + 1) - start_col) * 3;
+ 
+         if(count < offset + row_length) {
+-            printk(KERN_ALERT "razeraccessory: Not enough RGB to fill row (expecting %lu bytes of RGB data, got %lu)\n", row_length, (count - 3));
++            printk_ratelimited(KERN_ALERT "razeraccessory: Not enough RGB to fill row (expecting %lu bytes of RGB data, got %lu)\n", row_length, (count - 3));
+             return -EINVAL;
+         }
+ 
+diff --git a/driver/razerchromacommon.c b/driver/razerchromacommon.c
+index 4a0a9bd..70e40da 100644
+--- a/driver/razerchromacommon.c
++++ b/driver/razerchromacommon.c
+@@ -454,7 +454,7 @@ struct razer_report razer_chroma_standard_matrix_set_custom_frame(unsigned char
+     size_t row_length = (size_t) (((stop_col + 1) - start_col) * 3);
+ 
+     if (row_length > sizeof(report.arguments) - start_arg_offset) {
+-        printk(KERN_ALERT "razerchroma: RGB data too long\n");
++        printk_ratelimited(KERN_ALERT "razerchroma: RGB data too long\n");
+         row_length = 0;
+     }
+ 
+@@ -756,7 +756,7 @@ struct razer_report razer_chroma_extended_matrix_set_custom_frame2(unsigned char
+     size_t row_length = (size_t) (((stop_col + 1) - start_col) * 3);
+ 
+     if (row_length > sizeof(report.arguments) - start_arg_offset) {
+-        printk(KERN_ALERT "razerchroma: RGB data too long\n");
++        printk_ratelimited(KERN_ALERT "razerchroma: RGB data too long\n");
+         row_length = 0;
+     }
+ 
+@@ -1023,7 +1023,7 @@ struct razer_report razer_chroma_misc_one_row_set_custom_frame(unsigned char sta
+     size_t row_length = (size_t) (((stop_col + 1) - start_col) * 3);
+ 
+     if (row_length > sizeof(report.arguments) - start_arg_offset) {
+-        printk(KERN_ALERT "razerchroma: RGB data too long\n");
++        printk_ratelimited(KERN_ALERT "razerchroma: RGB data too long\n");
+         row_length = 0;
+     }
+ 
+diff --git a/driver/razercommon.c b/driver/razercommon.c
+index 09e18c8..f09ad75 100644
+--- a/driver/razercommon.c
++++ b/driver/razercommon.c
+@@ -47,7 +47,7 @@ int razer_send_control_msg(struct usb_device *usb_dev,void const *data, uint rep
+     // A device that is gone fails every request; saying so each time fills
+     // the log (three lines a request, hundreds a second while an app draws)
+     if(len!=size && len!=-ENODEV)
+-        printk(KERN_WARNING "razer driver: Device data transfer failed.\n");
++        printk_ratelimited(KERN_WARNING "razer driver: Device data transfer failed.\n");
+ 
+     return ((len < 0) ? len : ((len != size) ? -EIO : 0));
+ }
+@@ -111,7 +111,7 @@ int razer_get_usb_response(struct usb_device *usb_dev, uint report_index, struct
+     if(len == -ENODEV) {
+         result = -ENODEV;
+     } else if(len != 90) {
+-        printk(KERN_WARNING "razer driver: Invalid USB response. USB Report length: %d\n", len);
++        printk_ratelimited(KERN_WARNING "razer driver: Invalid USB response. USB Report length: %d\n", len);
+         result = 1;
+     }
+ 
+@@ -183,7 +183,10 @@ struct razer_report get_empty_razer_report(void)
+  */
+ void print_erroneous_report(struct razer_report* report, char* driver_name, char* message)
+ {
+-    printk(KERN_WARNING "%s: %s. status: %02x transaction_id.id: %02x remaining_packets: %02x protocol_type: %02x data_size: %02x, command_class: %02x, command_id.id: %02x Params: %02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x .\n",
++    // Every failed request ends up here. A device that keeps failing while
++    // an app draws on it would otherwise fill the log, so at most ten lines
++    // go out every five seconds, then a count of the ones left out
++    printk_ratelimited(KERN_WARNING "%s: %s. status: %02x transaction_id.id: %02x remaining_packets: %02x protocol_type: %02x data_size: %02x, command_class: %02x, command_id.id: %02x Params: %02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x .\n",
+            driver_name,
+            message,
+            report->status,
+@@ -248,7 +251,7 @@ int razer_send_control_msg_old_device(struct usb_device *usb_dev,void const *dat
+ 
+     kfree(buf);
+     if(len!=report_size)
+-        printk(KERN_WARNING "razer driver: Device data transfer failed.\n");
++        printk_ratelimited(KERN_WARNING "razer driver: Device data transfer failed.\n");
+ 
+     return ((len < 0) ? len : ((len != report_size) ? -EIO : 0));
+ }
+@@ -296,7 +299,7 @@ int razer_send_argb_msg(struct usb_device* usb_dev, unsigned char channel, unsig
+                           USB_CTRL_SET_TIMEOUT);
+ 
+     if (len != sizeof(report))
+-        printk(KERN_WARNING "razer driver: Device data transfer failed. len = %d", len);
++        printk_ratelimited(KERN_WARNING "razer driver: Device data transfer failed. len = %d", len);
+ 
+     return ((len < 0) ? len : ((len != size) ? -EIO : 0));
+ }
+diff --git a/driver/razerkbd_driver.c b/driver/razerkbd_driver.c
+index eacda88..3f8845e 100644
+--- a/driver/razerkbd_driver.c
++++ b/driver/razerkbd_driver.c
+@@ -4120,7 +4120,7 @@ static ssize_t razer_attr_write_matrix_custom_frame(struct device *dev, struct d
+ 
+     while(offset < count) {
+         if(offset + 3 > count) {
+-            printk(KERN_ALERT "razerkbd: Wrong Amount of data provided: Should be ROW_ID, START_COL, STOP_COL, N_RGB\n");
++            printk_ratelimited(KERN_ALERT "razerkbd: Wrong Amount of data provided: Should be ROW_ID, START_COL, STOP_COL, N_RGB\n");
+             return -EINVAL;
+         }
+ 
+@@ -4130,7 +4130,7 @@ static ssize_t razer_attr_write_matrix_custom_frame(struct device *dev, struct d
+ 
+         // Validate parameters
+         if(start_col > stop_col) {
+-            printk(KERN_ALERT "razerkbd: Start column (%u) is greater than end column (%u)\n", start_col, stop_col);
++            printk_ratelimited(KERN_ALERT "razerkbd: Start column (%u) is greater than end column (%u)\n", start_col, stop_col);
+             return -EINVAL;
+         }
+ 
+@@ -4138,7 +4138,7 @@ static ssize_t razer_attr_write_matrix_custom_frame(struct device *dev, struct d
+ 
+         // Make sure we actually got the data that was promised to us
+         if(count < offset + row_length) {
+-            printk(KERN_ALERT "razerkbd: Not enough RGB to fill row (expecting %lu bytes of RGB data, got %lu)\n", row_length, (count - 3));
++            printk_ratelimited(KERN_ALERT "razerkbd: Not enough RGB to fill row (expecting %lu bytes of RGB data, got %lu)\n", row_length, (count - 3));
+             return -EINVAL;
+         }
+ 
+diff --git a/driver/razermouse_driver.c b/driver/razermouse_driver.c
+index db45461..019a343 100644
+--- a/driver/razermouse_driver.c
++++ b/driver/razermouse_driver.c
+@@ -3611,7 +3611,7 @@ static ssize_t razer_attr_write_matrix_custom_frame(struct device *dev, struct d
+ 
+     while(offset < count) {
+         if(offset + 3 > count) {
+-            printk(KERN_ALERT "razermouse: Wrong Amount of data provided: Should be ROW_ID, START_COL, STOP_COL, N_RGB\n");
++            printk_ratelimited(KERN_ALERT "razermouse: Wrong Amount of data provided: Should be ROW_ID, START_COL, STOP_COL, N_RGB\n");
+             return -EINVAL;
+         }
+ 
+@@ -3621,13 +3621,13 @@ static ssize_t razer_attr_write_matrix_custom_frame(struct device *dev, struct d
+ 
+         // Mouse only has 1 row, row0 (pseudo row as the command actually doesn't take rows)
+         if(row_id != 0) {
+-            printk(KERN_ALERT "razermouse: Row ID must be 0\n");
++            printk_ratelimited(KERN_ALERT "razermouse: Row ID must be 0\n");
+             return -EINVAL;
+         }
+ 
+         // Validate parameters
+         if(start_col > stop_col) {
+-            printk(KERN_ALERT "razermouse: Start column (%u) is greater than end column (%u)\n", start_col, stop_col);
++            printk_ratelimited(KERN_ALERT "razermouse: Start column (%u) is greater than end column (%u)\n", start_col, stop_col);
+             return -EINVAL;
+         }
+ 
+@@ -3635,7 +3635,7 @@ static ssize_t razer_attr_write_matrix_custom_frame(struct device *dev, struct d
+ 
+         // Make sure we actually got the data that was promised to us
+         if(count < offset + row_length) {
+-            printk(KERN_ALERT "razermouse: Not enough RGB to fill row (expecting %lu bytes of RGB data, got %lu)\n", row_length, (count - 3));
++            printk_ratelimited(KERN_ALERT "razermouse: Not enough RGB to fill row (expecting %lu bytes of RGB data, got %lu)\n", row_length, (count - 3));
+             return -EINVAL;
+         }
+ 

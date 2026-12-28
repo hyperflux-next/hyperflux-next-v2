@@ -67,6 +67,11 @@ struct SimDevice {
     unsupported: Vec<(u8, u8)>,
     /// The answer to 00:81.
     firmware: [u8; 2],
+    /// The settings it keeps, by class, write command and profile, as the
+    /// arguments of the last write.
+    kept: BTreeMap<(u8, u8, u8), Vec<u8>>,
+    /// A new charge limit takes until then. Its read gets busy.
+    limit_from: Option<Instant>,
     requests: Vec<Report>,
     /// All of them, while `requests` keeps the recent ones.
     asked: u64,
@@ -91,6 +96,17 @@ impl SimDevice {
             answer_after: Vec::new(),
             unsupported: Vec::new(),
             firmware: [2, 0x33],
+            kept: if mouse {
+                BTreeMap::from([
+                    ((0x05, 0x04, 0), vec![1]),
+                    ((0x07, 0x12, 0), vec![0xd0]),
+                    ((0x0b, 0x0b, 0), vec![0, 4, 1, 1]),
+                    ((0x0b, 0x05, 0), vec![0, 4, 12, 11, 0, 0, 0, 0, 0, 0]),
+                ])
+            } else {
+                BTreeMap::from([((0x07, 0x0b, 0), vec![0, 1, 1, 0x2c, 0x14])])
+            },
+            limit_from: None,
             requests: Vec::new(),
             asked: 0,
         }
@@ -137,7 +153,7 @@ impl SimDevice {
                     r[args..args + serial.len().min(22)]
                         .copy_from_slice(&serial[..serial.len().min(22)]);
                 }
-                _ => {}
+                _ => self.keep(&mut r),
             }
         }
         if self.misroute > 0 {
@@ -150,10 +166,48 @@ impl SimDevice {
     }
 }
 
+impl SimDevice {
+    /// Keeps a setting that's written, or puts it in the answer to its read.
+    fn keep(&mut self, r: &mut Report) {
+        let (class, id) = (r[report::CLASS], r[report::COMMAND]);
+        let args = report::ARGS..report::ARGS + usize::from(r[report::DATA_SIZE]);
+        let write = (class, id & 0x7f);
+        // These have a value per profile, and 0 for what the mouse does now.
+        let per_profile = matches!(write, (0x07, 0x13) | (0x02, 0x22 | 0x23));
+        let one = matches!(
+            write,
+            (0x05, 0x04) | (0x07, 0x03 | 0x08 | 0x0b | 0x12) | (0x0b, 0x05 | 0x0b)
+        );
+        if !per_profile && !one {
+            return;
+        }
+        let profile = if per_profile { r[report::ARGS] } else { 0 };
+        let key = (class, write.1, profile);
+        if id == write.1 {
+            if write == (0x07, 0x12) {
+                self.limit_from = Some(Instant::now() + Duration::from_millis(100));
+            }
+            self.kept.insert(key, r[args].to_vec());
+        } else if write == (0x07, 0x12) && self.limit_from.is_some_and(|t| Instant::now() < t) {
+            r[report::STATUS] = report::STATUS_BUSY;
+        } else if let Some(kept) = self.kept.get(&key) {
+            let mut kept = kept.clone();
+            if write == (0x0b, 0x05) {
+                // One byte more than the write has: the height first.
+                kept.insert(2, self.kept[&(0x0b, 0x0b, 0)][3]);
+            }
+            kept.resize(args.len(), 0);
+            r[args].copy_from_slice(&kept);
+        }
+    }
+}
+
 struct SimReceiver {
     port: usize,
     generation: Option<u64>,
     lanes: [Option<SimDevice>; 2],
+    /// The devices an unpair took from their lanes.
+    unpaired: [Option<SimDevice>; 2],
     // The control endpoint.
     last_answer: Report,
     /// The next answer, when it is ready, and whether it's busy until then.
@@ -169,11 +223,12 @@ struct SimReceiver {
     locked: bool,
     /// Where the pairing inventory's marker is, if it has one.
     marker: Option<usize>,
-    /// Requests whose transaction id names no lane. Of these the paired-slots
-    /// query alone gets an answer.
+    /// Requests whose transaction id names no lane, or one without a device.
+    /// Of these the paired-slots query and the pairing commands alone get an
+    /// answer.
     unrouted: Vec<Report>,
-    /// Whether it answers that query.
-    slots: bool,
+    /// Whether it answers them.
+    answers: bool,
     /// A keyboard request this soon after the pointer's answer was read
     /// goes nowhere.
     deaf_after_pointer: Duration,
@@ -225,13 +280,26 @@ impl SimReceiver {
             tx => {
                 self.unrouted.push(*wire);
                 let query = (wire[report::CLASS], wire[report::COMMAND]) == (0x00, 0xbf);
-                if self.slots && query && [0x08, 0x88, 0x3f].contains(&tx) {
+                if self.answers && query && [0x08, 0x88, 0x3f].contains(&tx) {
                     self.pending =
                         Some((Instant::now() + ANSWER_AFTER[0], self.slots(wire), false));
+                }
+                // Looking, pairing and unpairing take their command. Tests
+                // send the receiver's reports about them.
+                let pairing = [0x41, 0x42, 0x46].contains(&wire[7]);
+                if tx & 0x7f == 0x08 && wire[report::CLASS] == 0 && pairing {
+                    self.pair(wire);
+                    let mut answer = *wire;
+                    answer[report::STATUS] = report::STATUS_SUCCESS;
+                    let ready = Instant::now() + ANSWER_AFTER[0];
+                    self.pending = self.answers.then_some((ready, answer, false));
                 }
                 return Ok(());
             }
         };
+        if self.lanes[lane].is_none() {
+            self.unrouted.push(*wire);
+        }
         let deaf = self
             .pointer_answered
             .is_some_and(|at| at.elapsed() < self.deaf_after_pointer);
@@ -271,14 +339,30 @@ impl SimReceiver {
         Ok(self.last_answer)
     }
 
+    /// An unpair empties the device's slot, and a pair fills it again.
+    fn pair(&mut self, wire: &Report) {
+        let args = &wire[report::ARGS..];
+        let (from, to, pid) = match wire[report::COMMAND] {
+            0x42 => (&mut self.lanes, &mut self.unpaired, &args[..2]),
+            0x41 if args[0] == 1 => (&mut self.unpaired, &mut self.lanes, &args[1..3]),
+            _ => return,
+        };
+        for (from, to) in from.iter_mut().zip(to) {
+            if from.as_ref().is_some_and(|d| d.pid.to_be_bytes() == pid) {
+                *to = from.take();
+            }
+        }
+    }
+
     /// As the tested receiver answers 00:bf: two slots, each with
-    /// whether its device is connected (here: awake) and its product id.
+    /// whether its device is connected (here: awake) and its product id,
+    /// ffff when it's empty.
     fn slots(&self, wire: &Report) -> Report {
         let mut r = *wire;
         r[report::STATUS] = report::STATUS_SUCCESS;
         r[report::ARGS] = 2;
         for (i, d) in self.lanes.iter().enumerate() {
-            let (on, pid) = d.as_ref().map_or((false, 0), |d| (!d.asleep, d.pid));
+            let (on, pid) = d.as_ref().map_or((false, 0xffff), |d| (!d.asleep, d.pid));
             let at = report::ARGS + 1 + 3 * i;
             r[at] = u8::from(on);
             r[at + 1..at + 3].copy_from_slice(&pid.to_be_bytes());
@@ -446,6 +530,7 @@ impl Sim {
                     Some(SimDevice::new(MOUSE_PID, port)),
                     Some(SimDevice::new(KEYBOARD_PID, port)),
                 ],
+                unpaired: [None, None],
                 last_answer: [0; REPORT_LEN],
                 pending: None,
                 fail_set: None,
@@ -454,7 +539,7 @@ impl Sim {
                 locked: false,
                 marker: Some(wire::INVENTORY_MARKER),
                 unrouted: Vec::new(),
-                slots: true,
+                answers: true,
                 deaf_after_pointer: Duration::ZERO,
                 pointer_answered: None,
             });
@@ -658,9 +743,9 @@ impl Sim {
             .unwrap_or_default()
     }
 
-    /// Whether the receiver answers the paired-slots query.
+    /// Whether the receiver answers requests for itself.
     pub fn set_slots(&self, receiver: usize, answers: bool) {
-        self.with(receiver, |r| r.slots = answers);
+        self.with(receiver, |r| r.answers = answers);
     }
 
     /// Moves the inventory's marker, or with None leaves it out.

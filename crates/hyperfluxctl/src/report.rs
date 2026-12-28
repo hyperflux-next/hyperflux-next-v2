@@ -2,9 +2,9 @@
 
 //! `hyperfluxctl report`: one file the owner of a device we haven't tested
 //! can make and attach to a device-support request. It gathers `devices`,
-//! a guided capture, `bench --defaults`, `doctor`, `probe receiver` and the
-//! bridge's own journal lines for this boot, masked the way the support
-//! bundle is.
+//! a guided capture, `bench --defaults`, what each button or key does,
+//! `doctor`, `probe receiver` and the bridge's own journal lines for this
+//! boot, masked the way the support bundle is.
 
 use crate::args::Bench;
 use crate::{
@@ -204,6 +204,16 @@ pub fn run(
     let bench = section(ctx, &mut left_out, "bench", |c| {
         crate::bench::run(c, socket, true, &bench_defaults())
     });
+    let assignments = match crate::assignments::read(socket) {
+        Ok((found, busy)) => {
+            left_out.extend(busy);
+            found
+        }
+        Err(failure) => {
+            left_out.push(format!("buttons and keys ({})", failure.message));
+            json!({"error": failure.message})
+        }
+    };
     let probe = section(ctx, &mut left_out, "probe receiver", |c| {
         probe::run(c, socket, true)
     });
@@ -223,6 +233,7 @@ pub fn run(
         "devices": devices,
         "capture": capture,
         "bench": bench,
+        "assignments": assignments,
         "doctor": doctor,
         "probe_receiver": probe,
         "journal": journal,

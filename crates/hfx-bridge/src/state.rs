@@ -544,6 +544,34 @@ pub struct Slots {
     pub running: bool,
     /// When the last query went out.
     pub asked: u64,
+    /// A product id that a pair put in a slot (true) or an unpair took out,
+    /// and how many more reads there are to see it.
+    pub expected: Option<(u16, bool, u8)>,
+}
+
+/// The slots are read when a pair or an unpair ends, then this often until
+/// they show it. The tested receiver leaves some reads unanswered.
+pub const PAIRED_READS: u8 = 5;
+const PAIRED_READ_MS: u64 = 1_000;
+
+impl Slots {
+    /// Holds a read (None without a usable answer) against the pair or
+    /// unpair before it, and asks again if it doesn't show it yet. True
+    /// when it shows that an unpaired product is out.
+    pub fn check(&mut self, lanes: Option<[Option<crate::wire::Slot>; 2]>, now: u64) -> bool {
+        let Some((pid, paired, reads)) = self.expected.take() else {
+            return false;
+        };
+        let listed = lanes.map(|slots| slots.iter().flatten().any(|s| s.product_id == pid));
+        if listed == Some(paired) {
+            return !paired;
+        }
+        if reads > 1 {
+            self.expected = Some((pid, paired, reads - 1));
+            self.due.get_or_insert(now + PAIRED_READ_MS);
+        }
+        false
+    }
 }
 
 /// Replaced devices, handed back so the bridge can clean up after them.
@@ -739,6 +767,7 @@ impl Receiver {
                         .map(|s| s.state),
                     openrazer: Some(d.openrazer()),
                     exchanges: None,
+                    extras: None,
                 })
                 .collect(),
             inventory: Some(if self.slots.named {
@@ -790,6 +819,26 @@ pub fn supports_query(entry: &devices::Device, class: u8, id: u8) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slots_after_pairing() {
+        let slot = |product_id| {
+            let state = Slot::Connected;
+            Some(crate::wire::Slot { product_id, state })
+        };
+        let (both, mouse) = ([slot(0x00cd), slot(0x0296)], [slot(0x00cd), None]);
+        let mut slots = Slots::default();
+        assert!(!slots.check(Some(mouse), 0));
+        // Unanswered, then not out yet, then out.
+        slots.expected = Some((0x0296, false, 3));
+        assert!(!slots.check(None, 100) && slots.due == Some(1_100));
+        assert!(!slots.check(Some(both), 1_100) && slots.check(Some(mouse), 2_100));
+        // A slot still empty after a pair takes nothing along.
+        slots.expected = Some((0x0296, true, 2));
+        assert!(!slots.check(Some(mouse), 100) && slots.expected.is_some());
+        // The reads run out.
+        assert!(!slots.check(None, 1_100) && slots.expected.is_none());
+    }
 
     #[test]
     fn stale_after_30_minutes() {

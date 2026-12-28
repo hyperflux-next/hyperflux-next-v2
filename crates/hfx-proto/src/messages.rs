@@ -23,6 +23,7 @@ pub const MAX_DEVICES_PER_RECEIVER: usize = 2;
 pub const MAX_ROUTES: usize = 32;
 pub const MAX_BENCH_SAMPLES: usize = 100;
 pub const MAX_CAPTURE_EVENTS: usize = 256;
+pub const MAX_PAIRING_EVENTS: usize = 16;
 /// The size of the Razer feature reports a route carries.
 pub const ROUTE_REPORT_BYTES: u16 = 90;
 
@@ -186,6 +187,33 @@ pub struct DeviceInfo {
     pub openrazer: Option<OpenRazerDevice>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exchanges: Option<Exchanges>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extras: Option<Extras>,
+}
+
+/// What the device can do on the receiver besides what OpenRazer has.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Extras {
+    /// What the `settings` method reads and writes.
+    pub settings: Vec<Setting>,
+    /// Its buttons or keys can be changed.
+    pub buttons: bool,
+    pub macros: bool,
+    /// How many profiles of its own an app can fill.
+    pub profiles: u8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Setting {
+    IdleDimming,
+    PowerSaving,
+    SmartDimming,
+    ReelSpeed,
+    Acceleration,
+    ChargeLimit,
+    Tracking,
 }
 
 /// How the device's exchanges went since the bridge started: the bridge's
@@ -526,6 +554,135 @@ pub struct ReceiverProbe {
     pub inventory: HexBytes,
     /// The matching answer to each of `devices::RECEIVER_PROBES`, in order.
     pub answers: Vec<Option<ReportHex>>,
+}
+
+// ---------------------------------------------------------------- pairing
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PairingStep {
+    Look,
+    Pair,
+    Stop,
+    Unpair,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pairing {
+    pub receiver_id: ReceiverId,
+    pub step: PairingStep,
+    /// The wireless product id, for `pair` and `unpair`.
+    #[serde(default)]
+    pub product_id: Option<u16>,
+    /// For `look`: a mouse or a keyboard. They have a slot each.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<DeviceKind>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PairingEnd {
+    /// Looking ended, or the device paired.
+    Done,
+    /// The receiver gave up waiting for the device, or the bridge did.
+    TimedOut,
+    Stopped,
+    /// The receiver didn't take the command.
+    Refused,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PairingResult {
+    pub end: PairingEnd,
+    #[serde(default)]
+    pub answer: Option<ReportHex>,
+    /// The receiver's reports about the step, as they came.
+    pub events: Vec<HexBytes>,
+    /// Set when the step didn't get what was asked for.
+    #[serde(default)]
+    pub code: Option<ErrorCodeText>,
+}
+
+// ---------------------------------------------------------------- settings
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Settings {
+    pub receiver_id: ReceiverId,
+    pub product_id: u16,
+    /// 0 is what the device does now, 1 and up its own profiles. The one
+    /// that's on when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub set: Option<SettingValues>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SettingsResult {
+    pub settings: SettingValues,
+}
+
+/// Bounds are checked by the bridge, which answers HFX-103.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct SettingValues {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle_dimming: Option<Timer>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub power_saving: Option<Timer>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub smart_dimming: Option<SmartDimming>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reel_speed: Option<Level>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acceleration: Option<Level>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub charge_limit: Option<ChargeLimit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tracking: Option<Tracking>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Timer {
+    pub on: bool,
+    pub minutes: u16,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SmartDimming {
+    pub on: bool,
+    /// Percent.
+    pub to: u8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChargeLimit {
+    pub on: bool,
+    pub percent: u8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Level {
+    Low,
+    Medium,
+    High,
+}
+
+/// The height a lifted mouse stops tracking at: one of three, or one for
+/// lifting it and a lower one for putting it down.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum Tracking {
+    One { height: Level },
+    Two { lift_off: u8, landing: u8 },
 }
 
 // ---------------------------------------------------------------- capture

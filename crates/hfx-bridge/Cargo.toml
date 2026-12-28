@@ -20,6 +20,10 @@ name = "hyperflux-next-proxy"
 path = "src/bin/hyperflux-next-proxy.rs"
 
 [[bin]]
+name = "hyperflux-next-settings"
+path = "src/bin/hyperflux-next-settings.rs"
+
+[[bin]]
 name = "hyperflux-next-sim"
 path = "src/bin/hyperflux-next-sim.rs"
 

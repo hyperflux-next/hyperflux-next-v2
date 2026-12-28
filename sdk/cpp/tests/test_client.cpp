@@ -169,12 +169,14 @@ void replies_decode()
 
 void all_fixtures_covered()
 {
-    // bench, capture and probe-receiver are hyperfluxctl's. This SDK doesn't speak them.
+    // bench, capture, probe-receiver and pairing are hyperfluxctl's, and settings is for apps that
+    // change devices. This SDK doesn't speak them.
     std::set<std::string> left;
     for(const auto& entry : std::filesystem::directory_iterator(HFX_FIXTURES))
     {
         const auto name = entry.path().stem().string();
-        if(!covered.contains(name) && !name.starts_with("bench-") && !name.starts_with("capture-") && !name.starts_with("probe-"))
+        const bool cli = name.starts_with("bench-") || name.starts_with("capture-") || name.starts_with("probe-") || name.starts_with("pairing-") || name.starts_with("settings-");
+        if(!covered.contains(name) && !cli)
         {
             left.insert(name);
         }

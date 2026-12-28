@@ -60,7 +60,7 @@ PYTHON ?= python3
 export VERSION OPENRAZER_GROUP PROJECT_URL
 
 .PHONY: all build rust check test lint \
-	install-linux install-openrazer-dkms install-full install-openrgb-plugin install-rust-linux
+	install-linux install-openrazer-dkms install-full install-openrgb-plugin install-settings install-rust-linux
 
 all: build
 
@@ -82,12 +82,13 @@ test-rust:
 test-tables:
 	$(PYTHON) -m pytest -q tests
 
-# The packages, hyperflux-next-v2-linux, -openrazer-driver-dkms, -full and
-# -openrgb-plugin. Fragments add prerequisites to these.
+# The packages, hyperflux-next-v2-linux, -openrazer-driver-dkms, -full,
+# -openrgb-plugin and -settings. Fragments add prerequisites to these.
 install-linux: install-rust-linux
 install-openrazer-dkms:
 install-full:
 install-openrgb-plugin:
+install-settings:
 
 install-rust-linux:
 	install -Dm0755 -t $(DESTDIR)$(LIBEXECDIR) $(RUST_TARGET_DIR)/hyperflux-next-bridge \

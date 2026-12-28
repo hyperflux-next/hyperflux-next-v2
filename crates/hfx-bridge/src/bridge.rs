@@ -18,6 +18,7 @@ use crate::notify::{self, Notifier};
 use crate::platform::OpenRazerEnv;
 use crate::poll::Poller;
 use crate::server::{Conn, MAX_CONNECTIONS};
+use crate::settings::SettingsRun;
 use crate::state::{
     self, Change, Device, LANES, PROBE_RETRY_MS, PUBLISH_RETRY_MS, Publish, Receiver, lane_name,
 };
@@ -60,7 +61,7 @@ const MAX_EVENT_AGE_MS: u64 = 60_000;
 /// We drop a teardown the keeper has not finished by then.
 const TEARDOWN_GIVE_UP_MS: u64 = vdev::TEARDOWN_DEADLINE_MS + 1_000;
 /// Exchanges the bridge starts itself get the full 1 s budget.
-const OWN_TIMEOUT_MS: u64 = 1_000;
+pub(crate) const OWN_TIMEOUT_MS: u64 = 1_000;
 /// How long shutdown waits for virtual devices to come down.
 const SHUTDOWN_GRACE_MS: u64 = 6_000;
 /// More time between CLOCK_MONOTONIC and CLOCK_BOOTTIME than this means
@@ -113,6 +114,12 @@ pub(crate) enum Origin {
     ReceiverProbe(u64, RequestId, Vec<Option<ReportHex>>),
     /// The bridge's own paired-slots query: which of `wire::SLOT_QUERIES`.
     Slots(usize),
+    /// A look or pair started by the call parked on this connection.
+    PairingStart(u64),
+    /// A stop or unpair, and the call waiting for its answer with the
+    /// product it unpairs.
+    PairingStop(Option<(u64, RequestId, Option<u16>)>),
+    Settings(Box<SettingsRun>),
     Uhid {
         live: u64,
     },
@@ -211,12 +218,15 @@ pub struct Bridge {
     stopping: Option<u64>,
     suspended_ms: u64,
     pretend_suspend: Option<Arc<AtomicU64>>,
+    pub(crate) pairing_limit_ms: u64,
     /// By receiver id, lane and product id, so they outlast replugs.
     exchanges: BTreeMap<(String, Lane, u16), Exchanges>,
     waits: crate::waits::Waits,
     /// OpenRazer requests that came while the bridge's own battery query
     /// had the device: receiver, lane, virtual device and the request.
     behind_probe: Vec<(u64, Lane, u64, Report)>,
+    /// The `settings` calls whose next command waits.
+    pub(crate) settings: Vec<SettingsRun>,
 }
 
 /// What the bridge runs with, besides its socket.
@@ -226,6 +236,8 @@ pub struct Setup {
     pub read_only: bool,
     /// Tests add pretend suspend time here to make the bridge see a resume.
     pub pretend_suspend: Option<Arc<AtomicU64>>,
+    /// How long a look or pair may run. Tests shorten it.
+    pub pairing_limit_ms: u64,
     pub state_dir: Option<std::path::PathBuf>,
     /// Where the device keeper connects, and the uid it has to run as.
     pub keeper: (UnixListener, u32),
@@ -241,6 +253,7 @@ impl Bridge {
             openrazer,
             read_only,
             pretend_suspend,
+            pairing_limit_ms,
             state_dir,
             keeper: (keeper_listener, keeper_uid),
         } = setup;
@@ -301,9 +314,11 @@ impl Bridge {
             stopping: None,
             suspended_ms: 0,
             pretend_suspend,
+            pairing_limit_ms,
             exchanges: BTreeMap::new(),
             waits: crate::waits::Waits::new(state_dir.as_deref()),
             behind_probe: Vec::new(),
+            settings: Vec::new(),
         };
         bridge.suspended_ms = bridge.suspend_gap();
         bridge.watchdog = notify::watchdog_interval_ms().map(|i| (i, bridge.now + i));
@@ -430,6 +445,7 @@ impl Bridge {
     }
 
     fn close_conn(&mut self, id: u64) {
+        self.pairing_stop(id);
         if self.conns.remove(&id).is_some() {
             self.leases.end_connection(id);
         }
@@ -618,15 +634,25 @@ impl Bridge {
         }
     }
 
+    /// A pair or an unpair has ended, so the slots are read again.
+    pub(crate) fn slots_changed(&mut self, key: u64, product_id: u16, paired: bool) {
+        if let Some(r) = self.receivers.get_mut(&key) {
+            r.slots.due = Some(self.now);
+            r.slots.expected = Some((product_id, paired, state::PAIRED_READS));
+        }
+    }
+
     fn slots_done(&mut self, key: u64, step: usize, reply: Option<Report>) {
         let Some(r) = self.receivers.get_mut(&key) else {
             return;
         };
         r.slots.running = false;
-        let Some(lanes) = reply.as_ref().and_then(wire::slots) else {
-            if step + 1 < wire::SLOT_QUERIES.len() {
-                return self.slot_query(key, step + 1);
-            }
+        let lanes = reply.as_ref().and_then(wire::slots);
+        if lanes.is_none() && step + 1 < wire::SLOT_QUERIES.len() {
+            return self.slot_query(key, step + 1);
+        }
+        let unpaired = r.slots.check(lanes, self.now);
+        let Some(lanes) = lanes else {
             if !std::mem::replace(&mut r.slots.settled, true) {
                 eprintln!(
                     "receiver {}: its paired slots can't be read; going by the pairing inventory",
@@ -640,6 +666,13 @@ impl Bridge {
             eprintln!("receiver {}: devices named by its paired slots", r.id);
         }
         (r.slots.lanes, r.slots.named, r.slots.settled) = (lanes, true, true);
+        // An empty slot takes its device along only after an unpair. Just
+        // after a pair it may not show the new one yet.
+        let rx_id = r.id.clone();
+        let emptied = [0, 1].map(|i| r.lanes[i].take_if(|_| unpaired && lanes[i].is_none()));
+        for old in emptied.into_iter().flatten() {
+            self.device_gone(key, old, &rx_id);
+        }
         self.name_lanes(key, lanes.map(|s| s.map(|s| s.product_id)), Source::Slots);
     }
 
@@ -825,7 +858,13 @@ impl Bridge {
             return Err(origin);
         };
         // The receiver probes go out with or without a device on the lane.
-        let unrouted = matches!(origin, Origin::ReceiverProbe(..) | Origin::Slots(_));
+        let unrouted = matches!(
+            origin,
+            Origin::ReceiverProbe(..)
+                | Origin::Slots(_)
+                | Origin::PairingStart(_)
+                | Origin::PairingStop(_)
+        );
         let fallback = unrouted.then_some((0, crate::wire::Learned::new(delay_us)));
         let Some((pid, learned)) = r.device(lane).map(|d| (d.pid, d.learned)).or(fallback) else {
             return Err(origin);
@@ -932,12 +971,19 @@ impl Bridge {
                 self.waits.learned((&r.id, p.lane, p.pid), firmware, now_us);
             }
         }
+        let to_receiver = matches!(
+            p.origin,
+            Origin::ReceiverProbe(..)
+                | Origin::Slots(_)
+                | Origin::PairingStart(_)
+                | Origin::PairingStop(_)
+        );
         if let Ok(response) = &result
-            && !matches!(p.origin, Origin::ReceiverProbe(..) | Origin::Slots(_))
+            && !to_receiver
         {
             let own = matches!(
                 p.origin,
-                Origin::Probe { .. } | Origin::Serial | Origin::Bench { .. }
+                Origin::Probe { .. } | Origin::Serial | Origin::Bench { .. } | Origin::Settings(_)
             );
             self.device_answered(p.rx, p.lane, p.pid, request, response, own);
         }
@@ -958,6 +1004,9 @@ impl Bridge {
                 self.probe_next(p.rx, Origin::ReceiverProbe(conn, id, answers));
             }
             Origin::Slots(step) => self.slots_done(p.rx, step, result.ok()),
+            Origin::PairingStart(conn) => self.pairing_started(conn, result),
+            Origin::PairingStop(asker) => self.pairing_stopped(p.rx, asker, result),
+            Origin::Settings(run) => self.settings_answered(run, result),
             Origin::Uhid { live } => self.uhid_done(&p, live, result),
         }
     }
@@ -967,7 +1016,11 @@ impl Bridge {
     fn count(&mut self, p: &Pending, result: &Result<Report, Failure>, gets: u8, rereads: [u8; 2]) {
         let counted = matches!(
             p.origin,
-            Origin::Transact { .. } | Origin::Probe { .. } | Origin::Serial | Origin::Uhid { .. }
+            Origin::Transact { .. }
+                | Origin::Probe { .. }
+                | Origin::Serial
+                | Origin::Settings(_)
+                | Origin::Uhid { .. }
         ) && !matches!(result, Err(Failure::NotSent(_)));
         let Some(r) = self.receivers.get(&p.rx).filter(|_| counted) else {
             return;
@@ -1120,7 +1173,7 @@ impl Bridge {
         }
     }
 
-    fn release_internal(&mut self, rx: u64, lane: Lane, holder: &Holder) {
+    pub(crate) fn release_internal(&mut self, rx: u64, lane: Lane, holder: &Holder) {
         self.leases
             .after_internal(rx, lane, holder, false, self.now);
         if *holder == Holder::HyperFlux {
@@ -1981,15 +2034,19 @@ impl Bridge {
         let now = self.now;
         let r = self
             .receivers
-            .values_mut()
-            .find(|r| r.id == receiver.as_str());
-        if r.is_some_and(|r| r.raw[i].allow(now, wire::RAW_WINDOW_MS, wire::RAW_PER_WINDOW))
+            .iter_mut()
+            .find(|(_, r)| r.id == receiver.as_str());
+        let key = r.as_ref().map(|(key, _)| **key);
+        if r.is_some_and(|(_, r)| r.raw[i].allow(now, wire::RAW_WINDOW_MS, wire::RAW_PER_WINDOW))
             && let Some(raw) = wire::raw_report(head, len)
         {
             self.keeper_event(receiver, time_ms, Source::Passive, raw);
         }
         if let Some(event) = wire::passive_report(head) {
             self.keeper_event(receiver, time_ms, Source::Passive, event);
+        }
+        if let Some(key) = key {
+            self.pairing_report(key, head);
         }
     }
 
@@ -2048,6 +2105,7 @@ impl Bridge {
             self.settle();
             self.ask_slots();
             self.run_probes();
+            self.run_settings();
             self.publish_batteries();
             self.drive_vdevs();
             let mut expired = Vec::new();
@@ -2191,6 +2249,7 @@ impl Bridge {
         times.extend(self.waiting.next());
         times.extend(self.leases.next_expiry());
         times.extend(self.waits.due());
+        times.extend(self.settings.iter().map(|r| r.due));
         for rx in self.receivers.values() {
             times.extend(rx.slots.due.filter(|_| rx.usable() && !rx.slots.running));
             times.extend(rx.worker.next_deadline());

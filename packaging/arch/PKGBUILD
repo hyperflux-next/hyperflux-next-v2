@@ -10,8 +10,8 @@
 
 pkgbase=hyperflux-next-v2
 pkgname=(hyperflux-next-v2-linux hyperflux-next-v2-openrazer-driver-dkms hyperflux-next-v2-full
-         hyperflux-next-v2-openrgb-plugin)
-pkgver=1.0.9
+         hyperflux-next-v2-openrgb-plugin hyperflux-next-v2-settings)
+pkgver=1.1.0
 pkgrel=1
 arch=('x86_64')
 url='https://github.com/hyperflux-next/hyperflux-next-v2'
@@ -116,4 +116,15 @@ package_hyperflux-next-v2-openrgb-plugin() {
 
   _make DESTDIR="$pkgdir" install-openrgb-plugin
   install -Dm0644 -t "$pkgdir/usr/share/licenses/$pkgname" "$srcdir/$_srcdir/LICENSE"
+}
+
+# On its own, for people without the receiver too.
+package_hyperflux-next-v2-settings() {
+  pkgdesc='Settings OpenRazer has no command for, on Razer devices on a cable or their own dongle'
+  license=('GPL-2.0-only' 'MIT OR Apache-2.0')
+  depends=('glibc' 'libgcc' 'systemd')
+  optdepends=('openrazer-daemon: makes the group that may use the devices')
+
+  _make DESTDIR="$pkgdir" install-settings
+  install -Dm0644 -t "$pkgdir/usr/share/licenses/$pkgname" "$srcdir/$_srcdir/LICENSE" "$srcdir/$_srcdir/target/LICENSE-rust-crates"
 }
