@@ -30,8 +30,8 @@ use hfx_proto::devices::{self, ChargeDecoder, Tier};
 use hfx_proto::errors::ErrorCode;
 use hfx_proto::ids::{ReceiverId, ReportHex, RequestId, lower_hex};
 use hfx_proto::messages::{
-    Bench, BenchSample, CaptureKind, CaptureLane, CaptureSource, Exchanges, Lane, Presence,
-    ReceiverInfo, Route, RouteAccess, Transact,
+    Bench, BenchSample, CaptureKind, CaptureLane, CaptureSource, Exchanges, Lane, PairingEnd,
+    Presence, ReceiverInfo, Route, RouteAccess, Transact,
 };
 use hfx_proto::openrazer::Contract;
 use hfx_proto::report::{self, Report};
@@ -115,8 +115,9 @@ pub(crate) enum Origin {
     Slots(usize),
     /// A look or pair started by the call parked on this connection.
     PairingStart(u64),
-    /// A stop, and the call waiting for its answer, if any.
-    PairingStop(Option<(u64, RequestId)>),
+    /// A stop or unpair, and the call waiting for its answer with how it
+    /// ends when the receiver takes it.
+    PairingStop(Option<(u64, RequestId, PairingEnd)>),
     Uhid {
         live: u64,
     },

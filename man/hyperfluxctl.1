@@ -264,13 +264,17 @@ bytes, or
 and the first 22 bytes of the pairing inventory.
 The bridge asks 00:bf on 0x08 and 0x3f itself, to name the devices.
 .TP
-\fBpair\fR \fBlook\fR|\fBstop\fR|\fIid\fR
+\fBpair\fR \fBlook\fR|\fBstop\fR|\fIid\fR|\fBunpair\fR \fIid\fR
 Has the receiver look for devices to pair, pair the device with the
 wireless product id
 .I id
-(four hex digits, such as 00cd for the Basilisk V3 Pro 35K), or stop.
+(four hex digits, such as 00cd for the Basilisk V3 Pro 35K), stop, or
+unpair a device.
 Only tested and checked devices can be paired.
-It waits until the receiver says the step ended, 60 s at most, then prints
+A paired keyboard rejoins the receiver without searching, so a look
+doesn't find it.
+A mouse lying on the HyperFlux V2 is found anyway.
+It waits until the receiver says the step ended, 65 s at most, then prints
 how it ended, the receiver's answer and its reports about the step.
 Ctrl+C stops it.
 The devices on the receiver may drop for a moment and come back while it
@@ -280,7 +284,7 @@ other receiver.
 It won't start while an application controls the mouse or the keyboard.
 Tried on the HyperFlux V2 with the Basilisk V3 Pro 35K: looking found it,
 and pairing it again worked.
-The keyboard hasn't been tried.
+Unpair and the keyboard haven't been tried.
 .TP
 \fBreport\fR [\fB\-\-seconds\fR \fIn\fR] [\fB\-\-output\fR \fIpath\fR]
 Makes one complete device report in a single JSON file, to send with a

@@ -45,7 +45,7 @@ _hyperfluxctl() {
         report) options='--seconds --output' ;;
         support-bundle) options='--preview --output' ;;
         probe) options='receiver' ;;
-        pair) options='look stop' ;;
+        pair) options='look stop unpair' ;;
     esac
     COMPREPLY=($(compgen -W "$options --json --socket" -- "$cur"))
 }

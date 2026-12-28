@@ -8,7 +8,7 @@ mod common;
 use common::{Harness, token, wait_for};
 use hfx_bridge::sim::Sim;
 use hfx_proto::client::{Client, ClientError};
-use hfx_proto::devices::pairing_command;
+use hfx_proto::devices::{pairing_command, unpair_command};
 use hfx_proto::framing::{read_frame, write_frame};
 use hfx_proto::ids::LeaseDurationMs;
 use hfx_proto::messages::{Lane, LeaseOutcome, Pairing, PairingEnd, PairingResult, PairingStep};
@@ -155,4 +155,23 @@ fn refused() {
     assert_eq!(busy.outcome, LeaseOutcome::Busy);
     assert_eq!(busy.holder.unwrap().as_str(), "Pairing");
     assert_eq!(looking.join().unwrap().end, PairingEnd::Stopped);
+}
+
+#[test]
+fn unpairs() {
+    let h = Harness::start();
+    let mut c = client(&h);
+    let unpaired = ask(&mut c, PairingStep::Unpair, Some(0x0296)).unwrap();
+    assert_eq!(unpaired.end, PairingEnd::Done);
+    assert_eq!(unpaired.answer.unwrap().bytes()[0], report::STATUS_SUCCESS);
+    assert_eq!(commands(&h.sim), [unpair_command(0x0296)]);
+    // Not while an app holds a device, and not a device the list lacks.
+    let keyboard = token(&mut c, Lane::Keyboard);
+    let lease = common::lease(&mut c, &keyboard);
+    let error = ask(&mut c, PairingStep::Unpair, Some(0x0296)).unwrap_err();
+    assert_eq!(error.code(), Some("HFX-106"));
+    c.release_lease(&lease).unwrap();
+    let error = ask(&mut c, PairingStep::Unpair, Some(0x1234)).unwrap_err();
+    assert_eq!(error.code(), Some("HFX-103"));
+    assert_eq!(commands(&h.sim).len(), 1);
 }

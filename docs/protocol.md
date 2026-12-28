@@ -638,21 +638,29 @@ Params:
 | Field | Type | |
 | --- | --- | --- |
 | `receiver_id` | `ReceiverId` | |
-| `step` | string | `look`, `pair` or `stop` |
-| `product_id` | number, nullable | for `pair` alone: a tested or checked device's wireless id, such as `205` (00CD) |
+| `step` | string | `look`, `pair`, `stop` or `unpair` |
+| `product_id` | number, nullable | for `pair` and `unpair`: a tested or checked device's wireless id, such as `205` (00CD) |
 
 `look` and `pair` answer once the receiver says the step has ended. It
 says so in passive reports with id 0x05, where 0x37 is about looking and
 0x36 about pairing. The byte after it is the state: 1 started, 2 ended or
-paired, 3 timed out, 4 stopped. The bridge stops the step itself after 60 s, and
-when the connection closes. Both devices drop for a moment while the
-receiver looks, so the bridge holds both leases (holder `Pairing`) until
-the step ends. A step won't start while a client holds either lease or
-another step runs on the receiver (HFX-106).
+paired, 3 timed out, 4 stopped. The receiver gives up after 60 s. The
+bridge stops the step itself after 65 s, and when the connection closes.
+Both devices drop for a moment while the receiver looks, so the bridge
+holds both leases (holder `Pairing`) until the step ends. A step won't
+start while a client holds either lease or another step runs on the
+receiver (HFX-106).
 
 `stop` stops the step that runs on the receiver, or looking if none does,
 and answers once the receiver has. The call waiting for that step gets
 `stopped`.
+
+`unpair` sends `08 00:42 2` with the device's wireless id, high byte
+first, and answers `done` once the receiver takes it. A paired keyboard
+rejoins the receiver without searching, and a look didn't find it. Once
+unpaired it should search, so a look can find it. It won't start while a
+client holds a lease or a step runs (HFX-106). Unpair hasn't been tried
+on a real receiver yet.
 
 Result `PairingResult`:
 

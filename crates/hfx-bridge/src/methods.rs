@@ -724,6 +724,11 @@ impl Bridge {
             return error(conn, &id, ErrorCode::NothingSent);
         };
         let running = self.pairing_on(rx);
+        // Both devices drop for a moment while the receiver looks or pairs.
+        // An app's lease keeps them, the bridge's own and OpenRazer's don't.
+        let holder = |lane| self.leases.on_device(rx, lane).map(|l| &l.holder);
+        let held = LANES.map(|l| matches!(holder(l), Some(Holder::Client { .. })));
+        let busy = held.contains(&true) || running.is_some();
         let pair = match (params.step, params.product_id) {
             (PairingStep::Look, None) => None,
             (PairingStep::Pair, Some(pid)) if devices::pairable(pid) => Some(pid),
@@ -731,7 +736,7 @@ impl Bridge {
                 // With nothing running, looking is stopped, as Synapse's
                 // cancel does.
                 let pair = running.and_then(|(_, pair)| pair);
-                let asker = Origin::PairingStop(Some((conn.id, id.clone())));
+                let asker = Origin::PairingStop(Some((conn.id, id.clone(), PairingEnd::Stopped)));
                 if !self.pairing_send(rx, false, pair, asker) {
                     return error(conn, &id, ErrorCode::NothingSent);
                 }
@@ -742,13 +747,26 @@ impl Bridge {
                 }
                 return;
             }
+            (PairingStep::Unpair, Some(pid)) if devices::pairable(pid) && !busy => {
+                let asker = Origin::PairingStop(Some((conn.id, id.clone(), PairingEnd::Done)));
+                let request = devices::unpair_command(pid);
+                let wait = crate::wire::FIRST_GET_DELAY_US;
+                if self
+                    .submit(rx, Lane::Pointer, request, 1_000, wait, asker)
+                    .is_err()
+                {
+                    return error(conn, &id, ErrorCode::NothingSent);
+                }
+                conn.parked = Some(Parked::Job);
+                self.pairing_log(rx, &format!("unpair 1532:{pid:04x}"));
+                return;
+            }
+            (PairingStep::Unpair, Some(pid)) if devices::pairable(pid) => {
+                return error(conn, &id, ErrorCode::Busy);
+            }
             _ => return error(conn, &id, ErrorCode::InvalidRequest),
         };
-        // Both devices drop for a moment while the receiver looks or pairs.
-        // An app's lease keeps them, the bridge's own and OpenRazer's don't.
-        let holder = |lane| self.leases.on_device(rx, lane).map(|l| &l.holder);
-        let held = LANES.map(|l| matches!(holder(l), Some(Holder::Client { .. })));
-        if held.contains(&true) || running.is_some() {
+        if busy {
             return error(conn, &id, ErrorCode::Busy);
         }
         if !self.pairing_send(rx, true, pair, Origin::PairingStart(conn.id)) {
@@ -795,23 +813,32 @@ impl Bridge {
         }
     }
 
+    /// A stop's or unpair's answer. An unpair the receiver didn't take
+    /// ends refused.
     pub(crate) fn pairing_stopped(
         &mut self,
         rx: u64,
-        asker: Option<(u64, RequestId)>,
+        asker: Option<(u64, RequestId, PairingEnd)>,
         result: Result<Report, Failure>,
     ) {
         let answer = result.ok();
         let status = answer.map(|a| a[report::STATUS]);
         let said = status.map_or("no answer".into(), |s| format!("status {s:02x}"));
-        self.pairing_log(rx, &format!("stop: {said}"));
-        let Some((conn_id, id)) = asker else {
+        let unpair = matches!(asker, Some((_, _, PairingEnd::Done)));
+        let what = if unpair { "unpair" } else { "stop" };
+        self.pairing_log(rx, &format!("{what}: {said}"));
+        let Some((conn_id, id, end)) = asker else {
             return;
         };
+        let taken = status == Some(report::STATUS_SUCCESS);
         if let Some(conn) = self.conns.get_mut(&conn_id) {
             conn.parked = None;
             let result = PairingResult {
-                end: PairingEnd::Stopped,
+                end: if unpair && !taken {
+                    PairingEnd::Refused
+                } else {
+                    end
+                },
                 answer: answer.map(ReportHex::from_bytes),
                 events: Vec::new(),
             };

@@ -73,7 +73,8 @@ pub fn pair(
     let Some(receiver) = snapshot.receivers.first().map(|r| r.receiver_id.clone()) else {
         return Err(Failure::new("no receiver is connected"));
     };
-    if !json && step != PairingStep::Stop {
+    let waits = matches!(step, PairingStep::Look | PairingStep::Pair);
+    if !json && waits {
         let s = PAIRING_LIMIT_MS / 1000;
         writeln!(
             ctx.out,
@@ -97,6 +98,7 @@ pub fn pair(
         let answer = answer.map_or("no answer".into(), |s| format!("status {s:02x}"));
         let end = match (result.end, step) {
             (PairingEnd::Done, PairingStep::Pair) => "paired",
+            (PairingEnd::Done, PairingStep::Unpair) => "unpaired",
             (PairingEnd::Done, _) => "looking ended",
             (PairingEnd::TimedOut, _) => "the receiver gave up waiting for the device",
             (PairingEnd::Stopped, _) => "stopped",

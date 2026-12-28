@@ -48,8 +48,9 @@ pub fn receiver_probe(i: usize) -> Option<Report> {
     Some(report::build(tx, class, command, args))
 }
 
-/// The longest a look or pair runs before the bridge stops it.
-pub const PAIRING_LIMIT_MS: u64 = 60_000;
+/// The longest a look or pair runs before the bridge stops it. The
+/// receiver gives up after 60 s, and its own time-out should come first.
+pub const PAIRING_LIMIT_MS: u64 = 65_000;
 
 /// A pairing command as Synapse sends it to this receiver and OpenRazer to
 /// the HyperPolling dongle: look for devices (00:46), or pair one by its
@@ -67,7 +68,13 @@ pub fn pairing_command(start: bool, pair: Option<u16>) -> Report {
     }
 }
 
-/// Only tested and checked devices can be paired.
+/// Unpairs a device by its wireless id (00:42), on 0x08 like the others.
+#[must_use]
+pub fn unpair_command(pid: u16) -> Report {
+    report::build(0x08, 0x00, 0x42, &pid.to_be_bytes())
+}
+
+/// Only tested and checked devices can be paired or unpaired.
 #[must_use]
 pub fn pairable(product_id: u16) -> bool {
     device(product_id).is_some_and(|d| d.tier != Tier::Listed)
@@ -81,7 +88,9 @@ pub fn to_receiver(request: &Report) -> bool {
     let pid = u16::from_be_bytes([request[report::ARGS + 1], request[report::ARGS + 2]]);
     let pairs = [None, pairable(pid).then_some(pid)];
     let pairing = |start| pairs.iter().any(|p| *request == pairing_command(start, *p));
-    probe || pairing(true) || pairing(false)
+    let unpair = u16::from_be_bytes([request[report::ARGS], request[report::ARGS + 1]]);
+    let unpairs = pairable(unpair) && *request == unpair_command(unpair);
+    probe || pairing(true) || pairing(false) || unpairs
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1317,19 +1326,15 @@ mod tests {
         assert!((0..4).filter_map(receiver_probe).all(|r| to_receiver(&r)));
         assert!(to_receiver(&pairing_command(true, None)));
         assert!(to_receiver(&pairing_command(false, Some(0x0296))));
-        // Not a device the list lacks, an unpair, or a lane's id.
+        assert!(to_receiver(&unpair_command(0x00cd)));
+        // Not a device the list lacks, or a lane's id.
         let listed = DEVICES.iter().find(|d| d.tier == Tier::Listed).unwrap();
         assert!(!to_receiver(&pairing_command(
             true,
             Some(listed.product_id)
         )));
         assert!(!to_receiver(&pairing_command(true, Some(0x1234))));
-        assert!(!to_receiver(&report::build(
-            0x08,
-            0x00,
-            0x42,
-            &[0x00, 0xcd]
-        )));
+        assert!(!to_receiver(&unpair_command(listed.product_id)));
         assert!(!to_receiver(&report::build(0x1f, 0x00, 0x46, &[0x01])));
     }
 

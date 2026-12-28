@@ -50,7 +50,7 @@ case $state in
       report) _arguments $common '--seconds[how long to capture]:seconds:' '--output[file]:file:_files' ;;
       support-bundle) _arguments $common '--preview[show what would be written]' '--output[file]:file:_files' ;;
       probe) _arguments $common '1:what:(receiver)' ;;
-      pair) _arguments $common '1:step or wireless id:(look stop)' ;;
+      pair) _arguments $common '1:step or wireless id:(look stop unpair)' ;;
       *) _arguments $common ;;
     esac
     ;;

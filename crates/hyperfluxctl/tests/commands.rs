@@ -572,7 +572,7 @@ fn pairs() {
     let result = setup.run(&["pair", "00cd"]);
     let receiver = "receiver-6b1f0e9c2a7d4e83b5c1f2a0";
     let expected = format!(
-        "{receiver}: waiting for the receiver, 60 s at most. Ctrl+C stops.\n\
+        "{receiver}: waiting for the receiver, 65 s at most. Ctrl+C stops.\n\
          {receiver}: paired (status 02)\n  05 36 01\n  05 36 02\n"
     );
     assert_eq!((result.ok(), result.out), (0, expected));

@@ -537,6 +537,7 @@ pub enum PairingStep {
     Look,
     Pair,
     Stop,
+    Unpair,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -544,7 +545,7 @@ pub enum PairingStep {
 pub struct Pairing {
     pub receiver_id: ReceiverId,
     pub step: PairingStep,
-    /// The wireless product id, for `pair` alone.
+    /// The wireless product id, for `pair` and `unpair`.
     #[serde(default)]
     pub product_id: Option<u16>,
 }
