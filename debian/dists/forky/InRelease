@@ -4,28 +4,28 @@ Hash: SHA512
 Architectures: amd64
 Codename: forky
 Components: main
-Date: Sat, 26 Dec 2026 15:32:16 +0000
+Date: Mon, 28 Dec 2026 18:46:04 +0000
 Description: HyperFlux Next V2 packages for Debian
 Label: HyperFlux Next V2
 Origin: HyperFlux Next V2
 Suite: forky
 MD5Sum:
- b3835ba69340081b7b9d41fc61cc92d3            11550 main/binary-amd64/Packages
- 0272dd8bae7e93d4d65528afbdc37ff1             3018 main/binary-amd64/Packages.gz
+ 6d90bf2f7055fa5fa7af0cb874b9fe6a            12806 main/binary-amd64/Packages
+ c6408d935e75262d9727b7c7eac455f4             3358 main/binary-amd64/Packages.gz
 SHA1:
- 12238e92396ef2c6db2b4cffad0af2a3a1a9cc0f            11550 main/binary-amd64/Packages
- 19b2f085bc699815f3ee3ce6165fd77472098763             3018 main/binary-amd64/Packages.gz
+ 7327e3aa880ede09d0f63ae01edb476fb7451220            12806 main/binary-amd64/Packages
+ fdc3cb8d5166a0e387df18b4e3d4e6fcb3a339f3             3358 main/binary-amd64/Packages.gz
 SHA256:
- 88dd3b66e2754447fff3b659126857252c443547d6adef993b557ec4050e59bb            11550 main/binary-amd64/Packages
- 7208ed621d72f506a583d33245901367a3573a16ddd1856c9661e4f74b2c6c4a             3018 main/binary-amd64/Packages.gz
+ d9007d61fa6d38714175db097d268605f2d22b16325f4adc56f4de560f268fc9            12806 main/binary-amd64/Packages
+ d43d270a653ad0599707dfc97e5b97320bf4c2826679180b568a523fdff4e8f5             3358 main/binary-amd64/Packages.gz
 SHA512:
- 984c53141e89718c2f10d5504fd16bbec1049abd270a0161817a055c09671095897a11d6aaf3c00b446f8647bb952b2c24d7805bfe636e564c719ff5dc08c145            11550 main/binary-amd64/Packages
- 8d19ea949bd357903dabffb05c7c88785ece82d712d2e2c75946267417cddfc3b430d2d23edbcfb7826f2acf42c432a377e4b0da62fd51229bcf4a460e0c7d02             3018 main/binary-amd64/Packages.gz
+ f2c3c5549a4a345b37e0ba33be18bbf45ce29a0442dc1a97be0d134aeed5740e7bf3ea0a50a758a37507367d18946ebcbee51e9cf39a8416b9550ccd119ade1f            12806 main/binary-amd64/Packages
+ 97221a4f9f0360135f5cad31c3c1c749c56260124219e98a25f543883f2349bd67a8a4cfed2c0504daf3f1e2ddaf7eee7c69e5ae600f1c8788d4629b59d715a4             3358 main/binary-amd64/Packages.gz
 
 -----BEGIN PGP SIGNATURE-----
 
-iHUEARYKAB0WIQRp81vAR2X7Zahs1Mk+PDiRyyYh2QUCay/ikAAKCRA+PDiRyyYh
-2dZXAQCK2SHFKY4NkvfI9mwjtW96S7H787yGcqv4AT0eDaMaKQEA/3reTXIezu2i
-Kq098glyVLyBKAyonCxc/2ZCjww4CAw=
-=M0bG
+iHUEARYKAB0WIQRp81vAR2X7Zahs1Mk+PDiRyyYh2QUCazKvdQAKCRA+PDiRyyYh
+2YvYAP0SDORB1u2j7uP7BfHoK5Rq1K2+RlqLbkWS947KEVW6XAD+OLxpl+HtPZgj
+aQXMiPMZHSu8Fe8BiVvT6RClk3XuIgc=
+=HwPE
 -----END PGP SIGNATURE-----
