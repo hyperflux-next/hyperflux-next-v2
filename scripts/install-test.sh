@@ -229,7 +229,7 @@ official_openrgb() {
     local dir entry files=() stub
     dir=$(mktemp -d) stub=$(mktemp -d)
     for entry in "${official[@]}"; do
-        curl -fsSL --retry 3 -o "$dir/${entry##*/}" "${entry#* }"
+        curl -fsSL --retry 5 --retry-all-errors -o "$dir/${entry##*/}" "${entry#* }"
         echo "${entry%% *}  $dir/${entry##*/}" | sha256sum -c --quiet || fail "${entry##*/} has changed"
         files+=("$dir/${entry##*/}")
     done
